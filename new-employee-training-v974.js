@@ -56,10 +56,26 @@
   const selected=profiles.find(([pattern])=>pattern.test(s));
   const defects=selected?.[1]||['ชิ้นงานหรือผลลัพธ์ไม่ตรง WI / ข้อกำหนด','Part No. / Lot / Material ผิดหรือปะปน','เอกสารหรือข้อมูลไม่ครบ ไม่ตรง Revision','ผลตรวจหรือหลักฐานยืนยันไม่ผ่านเกณฑ์ของกระบวนการ'];
   const abnormalities=selected?.[2]||['วิธีทำงาน อุปกรณ์ หรือค่าควบคุมต่างจากมาตรฐาน','ข้อมูล ป้ายสถานะ หรือผลตรวจไม่สอดคล้องกับงานจริง'];
-  return [
+  const topics=[
    {topicKey:'process-defects',title:'การสังเกตงานเสียของ '+section,detail:'รู้จักอาการงานเสียและจุดสังเกตเฉพาะกระบวนการ เปรียบเทียบ Sample OK/NG และใช้เกณฑ์ตาม WI / Q-Point ของ Part',points:defects,family:'defect'},
    {topicKey:'process-abnormalities',title:'การสังเกตและตอบสนองความผิดปกติของ '+section,detail:'รู้สัญญาณผิดปกติระหว่างทำงาน และฝึกหยุด แยกกัก แจ้ง และบันทึกตาม Reaction Plan',points:[...abnormalities,'หยุดงานตามขั้นตอนอย่างปลอดภัย แยกกักและติดป้ายงานต้องสงสัย ระบุ Part / Lot / จำนวน และแจ้ง Leader กับ QC/QA','บันทึกอาการและเวลาที่พบ ตรวจขอบเขตงานต้องสงสัยตาม Reaction Plan ห้ามปรับ Parameter หรือซ่อมเอง ให้ผู้มีอำนาจยืนยันก่อนเริ่มใหม่'],family:'defect'}
   ];
+  const sectionName=String(section||'');
+  const oeeApplicable=/stamping|welding|cnc|tapping|bending|die.?cast|polish|shot.?blast|sorting|ปั๊ม|เชื่อม|ซีเอ็นซี|ต๊าป|พับ|ดัด|หล่อ|คัด/i.test(sectionName)
+   && !/maintenance|ซ่อมบำรุง|แม่พิมพ์|tooling/i.test(sectionName);
+  if(oeeApplicable)topics.push({
+   title:'การบันทึกรายงาน OEE / รายงานการผลิตประจำวัน',
+   detail:'เรียนรู้การกรอกแบบฟอร์ม OEE ตามจริงให้ครบถ้วน ตรวจสอบข้อมูลก่อนส่ง และแจ้งหัวหน้างานเมื่อพบความผิดปกติ',
+   points:[
+    'ตรวจสอบเครื่องจักร วันที่ กะ และชื่อผู้ปฏิบัติงานให้ถูกต้องก่อนเริ่มบันทึก',
+    'บันทึกสถานะการผลิตและเวลาตามช่วงที่กำหนด พร้อมระบุ Part / หมายเลขแม่พิมพ์หรือเครื่องมือ / เลขที่ใบสั่งงานตามแบบฟอร์ม',
+    'บันทึกจำนวนรอบหรือจำนวนชิ้นที่ผลิตจริง จำนวนชิ้นงานดีและงานเสียให้ตรงกับข้อมูลหน้างาน',
+    'เมื่อหยุดเครื่องหรือพบความผิดปกติ ให้บันทึกช่วงเวลาและสาเหตุตามรหัส/คำอธิบายในแบบฟอร์มฉบับอนุมัติ แล้วแจ้ง Leader',
+    'ฝึกกรอกตัวอย่างรายงานจากข้อมูลการผลิตจริง และตรวจทานความครบถ้วนกับบันทึกหน้างานก่อนส่ง'
+   ],
+   family:'production'
+  });
+  return topics;
  }
  function requiredTopics(section){
   const api=service(),source=api.defaults(section,true).Q1.training+'\n'+api.sectionFocus(window.PPMSOrganizationScope?.sectionKey(section)||section),seen=new Set();
