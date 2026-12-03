@@ -88,12 +88,13 @@
    let training=selected.map(skill=>skill+' — '+themes[q]+': '+detail(skill));
    let exam=selected.length?selected.join('\\n'):training.join('\\n');
    if(!machineType){
-    const sectionTraining=String(value.training||'').split('\\n').map(line=>line.trim()).filter(Boolean);
-    const mapped=new Set(sectionTraining.map(line=>resolve(section,{title:line},value,'')).filter(Boolean));
-    const matrixTraining=selected.filter(skill=>!mapped.has(skill)).map(skill=>skill+' — '+themes[q]+': '+detail(skill));
-    training=[...sectionTraining,...matrixTraining];
-    const sectionExam=String(value.exam||'').split('\\n').map(line=>line.trim()).filter(Boolean);
-    if(sectionExam.length)exam=sectionExam.join('\\n');
+    const sectionQuarterSkills={
+     'Stamping Section':{Q1:['Safety','Machine Operation'],Q2:['Die Setup','First Piece Inspection'],Q3:['Quality Check','OEE Record'],Q4:['5S','Machine Operation']},
+     'Welding Section':{Q1:['Safety','Welding Operation'],Q2:['Jig Setup','Parameter Check'],Q3:['Visual Inspection','Poka-Yoke'],Q4:['5S','Welding Operation']}
+    };
+    const sectionSkills=sectionQuarterSkills[section]?.[q]||selected;
+    training=sectionSkills.map(skill=>skill+' — '+themes[q]+': '+detail(skill));
+    exam=sectionSkills.join('\\n');
    }
    if(!training.length){
     const fallback=(String(value.training||'').split('\\n').map(line=>line.trim()).filter(Boolean).find(line=>!used.has(normalize(line)))||'ทบทวนมาตรฐานเฉพาะไตรมาส '+q);
