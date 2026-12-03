@@ -150,10 +150,14 @@
       const hasRepeatedSavedPlan=QUARTERS.every(q=>cloud?.[q])&&repeatedTraining[0]&&new Set(repeatedTraining).size===1;
       QUARTERS.forEach(q => {
         if(cloud?.[q]){
-          // Repair legacy saved plans made from the same Skill Matrix list for every quarter.
-          plan[q]=hasRepeatedSavedPlan
-            ? {...cloud[q],training:plan[q].training,exam:plan[q].exam,skillLinks:{},_saved:true,_expectedSaved:cloud[q]}
-            : {...cloud[q],_saved:true};
+          // Repair legacy plans that repeated identical topics or had too few topics per quarter.
+          if(hasRepeatedSavedPlan){
+            plan[q]={...plan[q],...cloud[q],training:plan[q].training,exam:plan[q].exam,skillLinks:plan[q].skillLinks||{},_saved:false,_expectedSaved:cloud[q]};
+          }else if(trainingItems(cloud[q].training).length<5){
+            const suggested=plan[q],oldTopics=trainingItems(cloud[q].training),newTopics=trainingItems(suggested.training),combined=[...oldTopics];
+            for(const item of newTopics){if(combined.length>=6)break;if(!combined.some(existing=>existing.title===item.title))combined.push(item);}
+            plan[q]={...suggested,...cloud[q],training:combined.map(item=>item.title+(item.detail?' — '+item.detail:'')).join('\\n'),exam:combined.map(item=>item.title).join('\\n'),skillLinks:{...(cloud[q].skillLinks||{}),...(suggested.skillLinks||{})},_saved:false,_expectedSaved:cloud[q]};
+          }else plan[q]={...cloud[q],_saved:true};
         }else if(Object.values(status?.[q]||{}).some(r=>r?.topic))plan[q]=defaults(ctx.section,true,ctx.machineType)[q];
       });
       try { localWrite(ctx.key, plan); } catch (_) {}
@@ -167,7 +171,7 @@
   async function savePlan(ctx, plan, q, expected) {
     if (!isAdmin()) throw new Error('บัญชีนี้ไม่มีสิทธิ์แก้ไขแผน');
     if (!dbReady() || navigator.onLine === false) throw new Error('กรุณาเชื่อมต่ออินเทอร์เน็ตก่อนบันทึกแผน');
-    const next = {...plan[q], updatedAt:new Date().toISOString()}; delete next._saved;
+    const next = {...plan[q], updatedAt:new Date().toISOString()}; delete next._saved; delete next._expectedSaved;
     let matched = false;
     const result = await ensureFirebase().ref(ROOT + '/' + ctx.year + '/' + ctx.sectionKey + '/' + q).transaction(current => {
       const compareValue=expected?._expectedSaved||expected||null;
