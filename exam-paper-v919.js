@@ -41,9 +41,9 @@
  function questionMarkup(q,i){return '<section class="paper-question" data-question-number="'+(i+1)+'"><h2>'+esc(i+1)+'. '+esc(q.text)+'</h2>'+q.options.map((option,j)=>'<div class="paper-option"><span class="paper-choice" aria-hidden="true"></span><span class="paper-option-text">'+String.fromCharCode(65+j)+'. '+esc(option)+'</span></div>').join('')+'</section>'}
  function writtenMarkup(prompt,i){return '<section class="paper-question paper-written" data-written-number="'+(i+1)+'">'+(!i?'<h3 class="paper-written-title">ส่วนที่ 2 · ข้อเขียน</h3>':'')+'<h2>'+esc(i+1)+'. '+esc(prompt)+'</h2>'+Array.from({length:4},()=>'<div class="paper-answer-line"></div>').join('')+'</section>'}
  function filename(data){return ('PPMS_Exam_'+data.section+'_'+data.examType+'_'+(data.examType==='quarterly'?data.quarter+'_':'')+'L'+data.level+'_'+data.setName).replace(/[^A-Za-z0-9ก-๙._-]+/g,'_')+'.pdf'}
- async function frame(data=read()){
+ async function frame(data=read(),container=document.body){
   if(!allowed())throw Error('กรุณาเข้าสู่ระบบ Admin');
-  const iframe=document.createElement('iframe');iframe.className='paper-exam-frame';iframe.title='ข้อสอบพนักงาน A4';iframe.style.cssText='position:fixed;left:-12000px;top:0;width:210mm;height:297mm;border:0;';document.body.append(iframe);
+  const iframe=document.createElement('iframe');iframe.className='paper-exam-frame';iframe.title='ข้อสอบพนักงาน A4';iframe.style.cssText='position:fixed;left:-12000px;top:0;width:210mm;height:297mm;border:0;';container.append(iframe);
   const doc=iframe.contentDocument;doc.open();doc.write('<!doctype html><html lang="th"><head><meta charset="utf-8"><title>'+esc(filename(data).replace(/\.pdf$/,''))+'</title><style>'+css+'</style></head><body></body></html>');doc.close();
   try{
    await doc.fonts?.ready;
@@ -54,15 +54,15 @@
    data.questions.forEach((q,i)=>append(questionMarkup(q,i)));
    if(data.written.length){nextPage();data.written.forEach((q,i)=>append(writtenMarkup(q,i)))}
    const pages=[...doc.querySelectorAll('.paper-page')];pages.forEach((p,i)=>p.querySelector('[data-page-number]').textContent='หน้า '+(i+1)+' / '+pages.length);
-   await doc.fonts?.ready;await new Promise(resolve=>iframe.contentWindow.requestAnimationFrame(()=>iframe.contentWindow.requestAnimationFrame(resolve)));
+   await doc.fonts?.ready;
    return iframe;
   }catch(error){iframe.remove();throw error}
  }
- function message(text){const node=document.querySelector('[data-paper-exam-status]');if(node)node.textContent=text}
+ function message(text){const node=document.querySelector('dialog[data-paper-exam-preview][open] [data-paper-exam-status]')||document.querySelector('[data-paper-exam-status]');if(node)node.textContent=text}
  async function print(data){const iframe=await frame(data);const win=iframe.contentWindow;win.addEventListener('afterprint',()=>iframe.remove(),{once:true});win.focus();win.print();setTimeout(()=>iframe.remove(),60000)}
- async function exportPaper(kind){
+ async function exportPaper(kind,previewData){
   if(busy)return;busy=true;const buttons=[...document.querySelectorAll('[data-paper-exam-action]')];buttons.forEach(b=>b.disabled=true);let iframe;
-  try{const data=read();message('กำลังจัดหน้าข้อสอบ…');
+  try{const data=previewData||read();message('กำลังจัดหน้าข้อสอบ…');
    if(kind==='print'){await print(data);message('เปิดหน้าพิมพ์ข้อสอบแล้ว เลือก Save as PDF เพื่อบันทึกไฟล์ได้');return}
    if(!window.html2canvas||!window.jspdf?.jsPDF){await print(data);message('เลือก Save as PDF ในหน้าพิมพ์เพื่อบันทึกไฟล์ข้อสอบ');return}
    iframe=await frame(data);const pages=[...iframe.contentDocument.querySelectorAll('.paper-page')],pdf=new window.jspdf.jsPDF({orientation:'portrait',unit:'mm',format:'a4'});
@@ -71,16 +71,54 @@
   }catch(error){message('สร้างข้อสอบไม่สำเร็จ: '+String(error.message||error))}
   finally{iframe?.remove();busy=false;buttons.forEach(b=>{if(b.isConnected)b.disabled=false})}
  }
+ async function previewPaper(){
+  if(document.querySelector('[data-paper-exam-preview]'))return;
+  let dialog;
+  try{
+   const data=read();
+   dialog=document.createElement('dialog');
+   dialog.setAttribute('data-paper-exam-preview','');
+   dialog.setAttribute('data-i18n-ignore','');
+   dialog.setAttribute('aria-labelledby','paper-exam-preview-title');
+   dialog.style.cssText='width:min(840px,96vw);max-width:96vw;height:92vh;max-height:92vh;padding:14px;border:1px solid #c4d7e8;border-radius:12px;background:#fff;color:#172b3a';
+   dialog.innerHTML='<div style="display:flex;flex-direction:column;height:100%;gap:8px"><h2 id="paper-exam-preview-title" style="margin:0;font-size:19px">ตัวอย่างแผ่นข้อสอบ A4</h2><div class="actions" style="flex-wrap:wrap"><button type="button" data-paper-exam-action="preview-pdf" disabled>ดาวน์โหลดข้อสอบ PDF (A4)</button><button type="button" class="secondary" data-preview-print disabled>พิมพ์ข้อสอบ / Save as PDF</button><button type="button" class="secondary" data-preview-close>ปิด</button></div><p data-paper-exam-status role="status" style="margin:0;font-size:13px">กำลังจัดหน้าข้อสอบ…</p><div data-preview-sheet style="flex:1;min-height:0;background:#e8eef4"></div></div>';
+   document.body.append(dialog);
+   dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+   dialog.querySelector('[data-preview-close]').onclick=()=>dialog.close();
+   dialog.showModal();
+   const iframe=await frame(data,dialog.querySelector('[data-preview-sheet]'));
+   if(!dialog.open)return;
+   const doc=iframe.contentDocument,style=doc.createElement('style');
+   style.textContent='@media screen{body{background:#e8eef4;min-width:210mm}.paper-page{margin:0 auto 12px}}';
+   doc.head.append(style);
+   iframe.style.cssText='display:block;width:100%;height:100%;border:0';
+   const pages=doc.querySelectorAll('.paper-page').length;
+   message(identity(data)+' · '+data.questions.length+' ข้อ · '+pages+' หน้า A4');
+   const downloadButton=dialog.querySelector('[data-paper-exam-action="preview-pdf"]');
+   downloadButton.disabled=false;
+   downloadButton.onclick=()=>void exportPaper('pdf',data);
+   const printButton=dialog.querySelector('[data-preview-print]');
+   printButton.disabled=false;
+   printButton.onclick=()=>{
+    if(!allowed())return message('กรุณาเข้าสู่ระบบ Admin');
+    iframe.contentWindow.focus();
+    iframe.contentWindow.print();
+   };
+  }catch(error){
+   if(dialog&&!dialog.isConnected)return;
+   message('เปิดแผ่นข้อสอบไม่สำเร็จ: '+String(error.message||error));
+  }
+ }
  function mount(){
   if(!allowed())return;
   const plan=document.getElementById('examPlanSection');
   if(plan&&!document.querySelector('[data-paper-exam-open]')){const button=document.createElement('button');button.type='button';button.className='secondary';button.setAttribute('data-paper-exam-open','');button.textContent='เลือกชุด / ดาวน์โหลดข้อสอบ A4';plan.closest('.exam-plan-controls')?.append(button)}
   const form=document.getElementById('examBankForm');if(!form||document.querySelector('[data-paper-exam-toolbar]'))return;
   const panel=document.createElement('section');panel.className='panel no-print paper-exam-toolbar';panel.setAttribute('data-paper-exam-toolbar','');panel.setAttribute('data-i18n-ignore','');panel.style.cssText='margin:14px 0;padding:16px;border:1px solid #c4d7e8';
-  panel.innerHTML='<h3 style="margin:0 0 6px">ดาวน์โหลดข้อสอบสำหรับพนักงาน</h3><p style="margin:0 0 12px;font-size:13px">ใช้ชุดและข้อความข้อสอบที่แสดงด้านล่าง พร้อมช่องชื่อ รหัสพนักงาน วันที่ และช่องทำคำตอบ จัดหน้า A4 อัตโนมัติ</p><div class="actions"><button type="button" data-paper-exam-action="pdf">ดาวน์โหลดข้อสอบ PDF (A4)</button><button type="button" class="secondary" data-paper-exam-action="print">พิมพ์ข้อสอบ / Save as PDF</button></div><p data-paper-exam-status role="status" aria-live="polite" style="margin:8px 0 0;font-size:12px;color:#375b77">ไฟล์แจกพนักงานแสดงเฉพาะคำถามและตัวเลือก • ผลจากข้อสอบกระดาษให้ผู้ตรวจประเมินแยก</p>';
+  panel.innerHTML='<h3 style="margin:0 0 6px">ดาวน์โหลดข้อสอบสำหรับพนักงาน</h3><p style="margin:0 0 12px;font-size:13px">ใช้ชุดและข้อความข้อสอบที่แสดงด้านล่าง พร้อมช่องชื่อ รหัสพนักงาน วันที่ และช่องทำคำตอบ จัดหน้า A4 อัตโนมัติ</p><div class="actions"><button type="button" data-paper-exam-action="preview">ดูแผ่นข้อสอบ A4</button><button type="button" class="secondary" data-paper-exam-action="pdf">ดาวน์โหลดข้อสอบ PDF (A4)</button><button type="button" class="secondary" data-paper-exam-action="print">พิมพ์ข้อสอบ / Save as PDF</button></div><p data-paper-exam-status role="status" aria-live="polite" style="margin:8px 0 0;font-size:12px;color:#375b77">ไฟล์แจกพนักงานแสดงเฉพาะคำถามและตัวเลือก • ผลจากข้อสอบกระดาษให้ผู้ตรวจประเมินแยก</p>';
   form.before(panel);
  }
- document.addEventListener('click',event=>{if(event.target.closest?.('[data-paper-exam-open]')&&allowed()){const section=document.getElementById('examPlanSection')?.value;if(section){sessionStorage.setItem('examCheckSection',section);sessionStorage.removeItem('examCheckSkill')}document.querySelector('#nav [data-page="examCheck"]')?.click();return}const button=event.target.closest?.('[data-paper-exam-action]');if(button){event.preventDefault();void exportPaper(button.dataset.paperExamAction)}});
+ document.addEventListener('click',event=>{if(event.target.closest?.('[data-paper-exam-open]')&&allowed()){const section=document.getElementById('examPlanSection')?.value;if(section){sessionStorage.setItem('examCheckSection',section);sessionStorage.removeItem('examCheckSkill')}document.querySelector('#nav [data-page="examCheck"]')?.click();return}const button=event.target.closest?.('[data-paper-exam-action]');if(button){event.preventDefault();const action=button.dataset.paperExamAction;if(action==='preview')void previewPaper();else if(action!=='preview-pdf')void exportPaper(action)}});
  const init=()=>{const root=document.getElementById('app');if(root){new MutationObserver(mount).observe(root,{childList:true});mount()}};
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
  window.PPMSPaperExam={read,frame,export:exportPaper,filename,writtenPrompts};
