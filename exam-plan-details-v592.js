@@ -190,7 +190,8 @@
       const scope = api?.employeeScope(e) || {division:e.organizationDivision || 'Production Division',plant:e.organizationPlant || 'โรง 1'};
       return scope.division === ctx.scope.division && scope.plant === ctx.scope.plant &&
         (source.allSections || (api?.sameSection(e.section, source.section) ?? e.section === source.section)) &&
-        (api?.sameSection(e.section, ctx.section) ?? e.section === ctx.section);
+        (api?.sameSection(e.section, ctx.section) ?? e.section === ctx.section) &&
+        (!ctx.machineType || (Array.isArray(e.skillMachineTypes) && e.skillMachineTypes.includes(ctx.machineType)));
     }).sort((a,b) => String(a.id).localeCompare(String(b.id), undefined, {numeric:true}));
   }
   function newEmployeeEligible(employee,on=today()){
