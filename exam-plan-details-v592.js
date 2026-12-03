@@ -96,7 +96,7 @@
     const section = document.querySelector('#examPlanSection')?.value || '';
     const year = Number(document.querySelector('#examPlanYear')?.value || new Date().getFullYear());
     const scope = window.PPMSOrganizationScope?.current() || {division:'Production Division',plant:'โรง 1'};
-    const availableTypes=window.PPMSSkillCatalog?.machineTypesForSection(section)||[];
+    const availableTypes=typeof window.PPMSSkillCatalog?.machineTypesForSection==='function'?window.PPMSSkillCatalog.machineTypesForSection(section):[];
     let machineType=sessionStorage.getItem('ppms_training_machine_type')||'';
     if(!availableTypes.some(item=>item.id===machineType)){machineType='';sessionStorage.removeItem('ppms_training_machine_type')}
     return trainingContext({section,year,scope,machineType});
