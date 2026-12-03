@@ -47,7 +47,7 @@
  'Drawing Reading':['อ่านแบบ','drawing|clearance|แบบ','อ่าน Drawing Revision Dimension Tolerance และ Clearance ให้ตรงมาตรฐาน ยืนยันก่อนประกอบหรือซ่อม'],
  'Troubleshooting':['วิเคราะห์ขัดข้อง','troubleshooting|breakdown|defect|สาเหตุ','วิเคราะห์อาการและ Defect ที่สัมพันธ์กับแม่พิมพ์ แยกสาเหตุ ทดลองแก้โดยผู้มีหน้าที่และยืนยันผล']
  });
- const skills=section=>[...(window.PPMSSkillCatalog?.forSection(section)||[])];
+ const skills=(section,machineType='')=>[...(machineType?(window.PPMSSkillCatalog?.forMachineType(machineType)||[]):(window.PPMSSkillCatalog?.forSection(section)||[]))];
  function resolve(section,item,plan){
   const linked=plan?.skillLinks?.[normalize(item.title)];if(skills(section).includes(linked))return linked;
   const list=skills(section),title=normalize(item.title),exact=list.find(k=>normalize(k)===title||normalize(definitions[k]?.[0])===title);if(exact)return exact;
@@ -57,8 +57,8 @@
   return matches.length===1?matches[0]:'';
  }
  function detail(skill){return definitions[skill]?.[2]||'ทบทวนมาตรฐาน '+skill+' ของ Section ตรวจ Revision ฝึกตาม WI กับผู้สอน ตรวจยืนยันผล บันทึกและแจ้งความผิดปกติตามขั้นตอน'}
- function defaults(section,plan){
-  const list=[...new Map(skills(section).map(skill=>[normalize(skill),skill])).values()];if(!list.length)return plan;
+ function defaults(section,plan,machineType=''){
+  const list=[...new Map(skills(section,machineType).map(skill=>[normalize(skill),skill])).values()];if(!list.length)return plan;
   const groups={Q1:[],Q2:[],Q3:[],Q4:[]};
   const rules=[
    ['Q1',/safety|ppe|machine operation|\\b5s\\b|communication|material control/i],
