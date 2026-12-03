@@ -16,10 +16,12 @@
   const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
   const lines = value => String(value || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean);
   const safeKey = value => btoa(unescape(encodeURIComponent(String(value)))).replace(/=+$/,'').replace(/\+/g,'-').replace(/\//g,'_');
-  function trainingContext({section,year,scope}) {
+  function trainingContext({section,year,scope,machineType=''}) {
     scope ||= window.PPMSOrganizationScope?.current() || {division:'Production Division',plant:'โรง 1'};
-    const sectionKey=scope.division==='Production Division'&&scope.plant==='โรง 1'?safeKey(section):'scope_'+safeKey(scope.division+'::'+scope.plant+'::'+section);
-    return {section,year:Number(year),scope,sectionKey,key:Number(year)+'__'+sectionKey};
+    const baseSectionKey=scope.division==='Production Division'&&scope.plant==='โรง 1'?safeKey(section):'scope_'+safeKey(scope.division+'::'+scope.plant+'::'+section);
+    const typeKey=machineType?safeKey(machineType):'';
+    const sectionKey=baseSectionKey+(typeKey?'/machineTypes/'+typeKey:'');
+    return {section,year:Number(year),scope,baseSectionKey,machineType,typeKey,sectionKey,key:Number(year)+'__'+baseSectionKey+(typeKey?'__'+typeKey:'')};
   }
 
   function sectionFocus(section) {
@@ -43,7 +45,7 @@
     return 'Safety — อันตรายของพื้นที่ PPE จุดฉุกเฉิน และช่องทางแจ้งเหตุ\nWI / SOP — ลำดับงาน เงื่อนไขสำคัญ และข้อห้ามของตำแหน่ง\nQuality และ Defect Criteria — เกณฑ์ OK/NG ตัวอย่างมาตรฐาน และการกักงาน\n5S — แยกของ จัดวาง ทำความสะอาด รักษามาตรฐาน และสร้างวินัย\nAbnormal Response — หยุดงาน แยกของ แจ้งหัวหน้า และบันทึกเหตุการณ์';
   }
 
-  function defaults(section,legacy=false) {
+  function defaults(section,legacy=false,machineType='') {
     const focus = sectionFocus(section);
     const plan = {
       Q1: {
@@ -71,7 +73,7 @@
         criteria: 'ข้อสอบ 20 ข้อ ผ่านอย่างน้อย 80% • Case Study และภาคปฏิบัติผ่าน • Skill Matrix มีผลประเมินและแผนพัฒนาปีถัดไป'
       }
     };
-    return legacy?plan:window.PPMSSkillTraining?.defaults(section,plan)||plan;
+    return legacy?plan:window.PPMSSkillTraining?.defaults(section,plan,machineType)||plan;
   }
 
   function localRead(key) {
@@ -94,8 +96,10 @@
     const section = document.querySelector('#examPlanSection')?.value || '';
     const year = Number(document.querySelector('#examPlanYear')?.value || new Date().getFullYear());
     const scope = window.PPMSOrganizationScope?.current() || {division:'Production Division',plant:'โรง 1'};
-    const sectionKey = scope.division === 'Production Division' && scope.plant === 'โรง 1' ? safeKey(section) : 'scope_' + safeKey(scope.division + '::' + scope.plant + '::' + section);
-    return { section, year, sectionKey, scope, key: year + '__' + sectionKey };
+    const availableTypes=window.PPMSSkillCatalog?.machineTypesForSection(section)||[];
+    let machineType=sessionStorage.getItem('ppms_training_machine_type')||'';
+    if(!availableTypes.some(item=>item.id===machineType)){machineType='';sessionStorage.removeItem('ppms_training_machine_type')}
+    return trainingContext({section,year,scope,machineType});
   }
   const planRequests = new Map();
   const freshPlans = new Map();
@@ -140,7 +144,7 @@
     if (planRequests.has(ctx.key)) return planRequests.get(ctx.key);
     if ((!trainingRestReady() && !dbReady()) || navigator.onLine === false) return Promise.reject(new Error('ยังไม่เชื่อมต่อฐานข้อมูล'));
     const request = Promise.all([readTrainingValue(ROOT + '/' + ctx.year + '/' + ctx.sectionKey),readTrainingValue(STATUS_ROOT+'/'+ctx.year+'/'+ctx.sectionKey)]).then(([cloud,status]) => {
-      const plan = defaults(ctx.section);
+      const plan = defaults(ctx.section,false,ctx.machineType);
       const repeatedTraining=QUARTERS.map(q=>String(cloud?.[q]?.training||'').trim());
       const hasRepeatedSavedPlan=QUARTERS.every(q=>cloud?.[q])&&repeatedTraining[0]&&new Set(repeatedTraining).size===1;
       QUARTERS.forEach(q => {
@@ -149,7 +153,7 @@
           plan[q]=hasRepeatedSavedPlan
             ? {...cloud[q],training:plan[q].training,exam:plan[q].exam,skillLinks:{},_saved:true,_expectedSaved:cloud[q]}
             : {...cloud[q],_saved:true};
-        }else if(Object.values(status?.[q]||{}).some(r=>r?.topic))plan[q]=defaults(ctx.section,true)[q];
+        }else if(Object.values(status?.[q]||{}).some(r=>r?.topic))plan[q]=defaults(ctx.section,true,ctx.machineType)[q];
       });
       try { localWrite(ctx.key, plan); } catch (_) {}
       freshPlans.set(ctx.key, {plan, at:Date.now()});
@@ -414,7 +418,7 @@
     host.className = 'panel exam-plan-details-v592';
     const fresh = freshPlans.get(ctx.key);
     const cached = fresh?.plan || localRead(ctx.key);
-    const plan = {...defaults(ctx.section), ...(cached || {})};
+    const plan = {...defaults(ctx.section,false,ctx.machineType), ...(cached || {})};
     host.__trainingContext=ctx;host.__trainingPlan=plan;
     let planStatusMessage = '', planRetry = false;
     const controls = document.querySelector('.exam-plan-controls');
@@ -422,13 +426,15 @@
     const render = () => {
       if (!document.body.contains(host)) return;
       host.innerHTML = '<div class="exam-detail-title"><div><h3>แผนการเทรนนิ่ง Q1–Q4</h3><p>' +
-        esc(ctx.section) + ' • ปี ' + esc(ctx.year) + '</p></div><button type="button" class="secondary no-print" data-training-refresh>อัปเดตสถานะ</button></div><p class="modal-note">หัวข้อแนะนำสามารถปรับให้ตรงกับงานจริงของ Section · กดชื่อหัวข้อเพื่อดูเนื้อหาและแบบฟอร์มอบรม</p>' +
-        '<p class="modal-note">อบรมเสร็จแล้ว กดบันทึกอบรม / หลักฐาน แล้วเลือกยืนยันอบรมเสร็จ ระบบจะแสดงพร้อมสอบ • แนบรูป ใบลงชื่อ หรือ PDF เพิ่มเติมได้</p><p class="modal-note no-print" data-plan-sync role="status"></p><p class="modal-note no-print" data-evidence-sync role="status"></p><div class="exam-detail-grid">' + QUARTERS.map(q => cardHtml(q, plan[q] || defaults(ctx.section)[q],ctx)).join('') + '</div>';
+        esc(ctx.section) + ' • ปี ' + esc(ctx.year) + (ctx.machineType?' • '+esc(window.PPMSSkillCatalog?.machineTypesForSection(ctx.section)?.find(item=>item.id===ctx.machineType)?.label||ctx.machineType):' • Section Matrix') + '</p></div><button type="button" class="secondary no-print" data-training-refresh>อัปเดตสถานะ</button></div><label class="no-print">หัวข้อ Matrix<select data-plan-machine-type><option value="">Section Matrix (รวม Section)</option>'+(window.PPMSSkillCatalog?.machineTypesForSection(ctx.section)||[]).map(item=>'<option value="'+esc(item.id)+'" '+(item.id===ctx.machineType?'selected':'')+'>'+esc(item.label)+'</option>').join('')+'</select></label><p class="modal-note">หัวข้อแนะนำสามารถปรับให้ตรงกับงานจริงของ Section · กดชื่อหัวข้อเพื่อดูเนื้อหาและแบบฟอร์มอบรม</p>' +
+        '<p class="modal-note">อบรมเสร็จแล้ว กดบันทึกอบรม / หลักฐาน แล้วเลือกยืนยันอบรมเสร็จ ระบบจะแสดงพร้อมสอบ • แนบรูป ใบลงชื่อ หรือ PDF เพิ่มเติมได้</p><p class="modal-note no-print" data-plan-sync role="status"></p><p class="modal-note no-print" data-evidence-sync role="status"></p><div class="exam-detail-grid">' + QUARTERS.map(q => cardHtml(q, plan[q] || defaults(ctx.section,false,ctx.machineType)[q],ctx)).join('') + '</div>';
       host.querySelectorAll('[data-plan-topic]').forEach(button => { button.onclick = () => openTrainingTopic(ctx, button.dataset.quarter, plan[button.dataset.quarter], Number(button.dataset.planTopic)); });
       host.querySelectorAll('[data-plan-slides]').forEach(button => { button.onclick = () => { const q=button.dataset.quarter,quarter=plan[q],item=trainingItems(quarter.training)[Number(button.dataset.planSlides)];window.PPMSTrainingLessons?.open({ctx,q,quarter,item},button); }; });
       host.querySelectorAll('[data-plan-materials]').forEach(button=>{button.onclick=()=>{const q=button.dataset.quarter,quarter=plan[q],item=trainingItems(quarter.training)[Number(button.dataset.planMaterials)];window.PPMSTrainingLessonFiles?.open({ctx,q,quarter,item},button);};});
       host.querySelectorAll('[data-plan-signature]').forEach(button=>{button.onclick=()=>{const q=button.dataset.quarter,quarter=plan[q],item=trainingItems(quarter.training)[Number(button.dataset.planSignature)];window.PPMSTrainingSignatureForm?.open({ctx,q,quarter,item},button);};});
       host.querySelectorAll('[data-plan-evidence]').forEach(button => { button.onclick = () => openTrainingTopic(ctx, button.dataset.quarter, plan[button.dataset.quarter], Number(button.dataset.planEvidence),true); });
+      const machinePicker=host.querySelector('[data-plan-machine-type]');
+      if(machinePicker)machinePicker.onchange=()=>{if(machinePicker.value)sessionStorage.setItem('ppms_training_machine_type',machinePicker.value);else sessionStorage.removeItem('ppms_training_machine_type');host.remove();enhance();};
       host.querySelector('[data-training-refresh]').onclick=()=>{
         window.PPMSQuarterlyTraining?.refreshNotices(ctx);
         recordSummaries.delete(ctx.key);freshPlans.delete(ctx.key);host.remove();enhance();
@@ -491,7 +497,7 @@
     }
   }
   function openViewer(ctx, plan, q) {
-    const current = plan[q] || defaults(ctx.section)[q];
+    const current = plan[q] || defaults(ctx.section,false,ctx.machineType)[q];
     const overlay = document.createElement('div');
     overlay.className = 'exam-detail-overlay';
     overlay.innerHTML = '<section class="exam-detail-viewer" role="dialog" aria-modal="true" aria-label="รายละเอียด ' + q + '">' +
@@ -689,7 +695,7 @@
   }
   function openEditor(ctx, plan, q) {
     if (!isAdmin()) return;
-    const current = plan[q] || defaults(ctx.section)[q];
+    const current = plan[q] || defaults(ctx.section,false,ctx.machineType)[q];
     const expected = current._saved ? {...current} : null; if (expected) delete expected._saved;
     const overlay = document.createElement('div');
     overlay.className = 'exam-detail-overlay';
@@ -791,7 +797,7 @@
   window.addEventListener('ppms-quarterly-exams-changed',()=>{
     const host=document.getElementById('examPlanDetailsV592'),ctx=host?.__trainingContext,plan=host?.__trainingPlan;
     if(!ctx||!plan)return;
-    for(const q of QUARTERS){const quarter=plan[q]||defaults(ctx.section)[q],node=host.querySelector('[data-quarter-progress="'+q+'"]'),html=quarterProgress(ctx,q,quarter);if(node&&node.outerHTML!==html)node.outerHTML=html;for(const item of trainingItems(quarter.training)){const badge=host.querySelector('[data-training-quarter="'+q+'"] [data-training-topic-status="'+item.index+'"]'),next=topicBadge(ctx,q,item);if(badge&&badge.outerHTML!==next)badge.outerHTML=next;}}
+    for(const q of QUARTERS){const quarter=plan[q]||defaults(ctx.section,false,ctx.machineType)[q],node=host.querySelector('[data-quarter-progress="'+q+'"]'),html=quarterProgress(ctx,q,quarter);if(node&&node.outerHTML!==html)node.outerHTML=html;for(const item of trainingItems(quarter.training)){const badge=host.querySelector('[data-training-quarter="'+q+'"] [data-training-topic-status="'+item.index+'"]'),next=topicBadge(ctx,q,item);if(badge&&badge.outerHTML!==next)badge.outerHTML=next;}}
   });
   const observer = new MutationObserver(() => {
     clearTimeout(window.__examPlanDetailTimer);
