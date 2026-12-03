@@ -1,0 +1,54 @@
+/* Machine Type Skill Matrix: independent assignment and scoring from the Section Matrix. */
+(()=>{'use strict';
+ const ROOT='ppms';
+ const SECTION_SKILLS={
+  'Stamping Section':['Safety','Machine Operation','Die Setup','First Piece Inspection','Quality Check','OEE Record','5S'],
+  'Welding Section':['Safety','Welding Operation','Jig Setup','Parameter Check','Visual Inspection','Poka-Yoke','5S']
+ };
+ const TYPES={
+  stamping_single:{section:'Stamping Section',label:'Stamping — Single Tooling',topics:['Single Tooling Setup','Die Alignment','Material Loading and Positioning','Press Parameter Check','First Piece Inspection','Single Tooling Defect Criteria','Abnormality Response']},
+  stamping_progressive:{section:'Stamping Section',label:'Stamping — Progressive Tooling',topics:['Progressive Die Setup','Coil Feed and Pitch Check','Station Sequence Check','Scrap Discharge Check','Die Protection and Interlock Check','First Piece Inspection','Progressive Tooling Defect Criteria','Abnormality Response']},
+  welding_co2:{section:'Welding Section',label:'CO₂ Welding',topics:['Wire and Gas Setup','Torch and Nozzle Condition','Welding Parameter Check','Torch Travel and Weld Bead','Weld Appearance and Defect Criteria','Abnormality Response']},
+  welding_spot:{section:'Welding Section',label:'Spot Welding',topics:['Electrode Condition and Alignment','Current, Time and Pressure Check','Jig Positioning and Clamping','Weld Sequence Check','Weld Strength Verification','Weld Defect Criteria','Abnormality Response']},
+  welding_projection:{section:'Welding Section',label:'Projection Welding',topics:['Projection Position and Condition','Electrode Alignment','Current, Time and Pressure Check','Workpiece Positioning','Projection Weld Verification','Weld Defect Criteria','Abnormality Response']}
+ };
+ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const slug=v=>String(v).toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'')||'topic';
+ const decode=v=>{if(Array.isArray(v))return v.map(decode);if(!v||typeof v!=='object')return v;const out={};for(const [k,x]of Object.entries(v)){let key=k;if(key.startsWith('__ppmskey__'))try{key=decodeURIComponent(key.slice(11))}catch{}out[key]=decode(x)}return out};
+ const admin=()=>sessionStorage.getItem('ppms_admin')==='1';
+ const db=()=>{if(!window.firebase||!window.PPMS_FIREBASE_CONFIG)throw Error('ยังไม่เชื่อมต่อ Firebase');if(!firebase.apps.length)firebase.initializeApp(window.PPMS_FIREBASE_CONFIG);return firebase.database()};
+ async function read(){const root=decode((await db().ref(ROOT).once('value')).val())||{};return{employees:Array.isArray(root.employees)?root.employees:Object.values(root.employees||{}),topics:root.machineSkillMatrixTopics||{}}}
+ async function updateRoot(mutator){const ref=db().ref(ROOT);const result=await ref.transaction(raw=>{const root=decode(raw)||{};mutator(root);return root});if(!result.committed)throw Error('บันทึกไม่สำเร็จ กรุณาลองใหม่');return decode(result.snapshot.val())}
+ function matrixButton(){
+  if(!admin()||document.getElementById('machineSkillMatrixOpen'))return;
+  const filter=document.querySelector('.matrix-filter');if(!filter)return;
+  const button=document.createElement('button');button.id='machineSkillMatrixOpen';button.type='button';button.className='secondary';button.textContent='Skill Matrix แยกตามประเภทเครื่อง';
+  button.addEventListener('click',open);filter.append(button);
+ }
+ function style(){if(document.getElementById('machineSkillMatrixStyle'))return;const s=document.createElement('style');s.id='machineSkillMatrixStyle';s.textContent='.msm-overlay{position:fixed;inset:0;z-index:10000;background:#0f172a99;display:grid;place-items:center;padding:18px}.msm-panel{background:#fff;width:min(1180px,98vw);max-height:94vh;overflow:auto;border-radius:16px;padding:20px;box-shadow:0 18px 60px #0f172a55}.msm-head{display:flex;justify-content:space-between;align-items:center;gap:12px}.msm-controls{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin:16px 0}.msm-controls label{display:grid;gap:5px}.msm-controls select,.msm-panel textarea,.msm-panel input{padding:8px;border:1px solid #cbd5e1;border-radius:8px}.msm-list{overflow:auto}.msm-table{border-collapse:collapse;width:100%;font-size:13px}.msm-table th,.msm-table td{padding:8px;border:1px solid #dbe3ee;text-align:left;white-space:nowrap}.msm-table th{background:#eff6ff}.msm-table select{padding:5px}.msm-topics{width:100%;min-height:95px}.msm-note{color:#475569;font-size:13px}.msm-actions{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.msm-ok{color:#166534}.msm-error{color:#b91c1c}';document.head.append(s)}
+ async function open(){
+  if(!admin())return alert('ต้องเข้าสู่ระบบ Admin ก่อน');
+  style();if(document.getElementById('machineSkillMatrixOverlay'))return;
+  const overlay=document.createElement('div');overlay.id='machineSkillMatrixOverlay';overlay.className='msm-overlay';document.body.append(overlay);
+  let state;try{state=await read()}catch(err){overlay.remove();return alert(err.message)}
+  const typeKeys=Object.keys(TYPES);let selected=typeKeys[0],query='';
+  const render=()=>{
+   const type=TYPES[selected],saved=state.topics[selected],topics=(Array.isArray(saved)?saved:type.topics).map(String).filter(Boolean),people=state.employees.filter(e=>e&&e.id!=null&&e.section===type.section&&(!query||[e.id,e.name,e.thaiName].join(' ').toLowerCase().includes(query.toLowerCase()))).sort((a,b)=>String(a.id).localeCompare(String(b.id),undefined,{numeric:true}));
+   overlay.innerHTML='<section class="msm-panel" role="dialog" aria-modal="true"><div class="msm-head"><div><h2>Skill Matrix แยกตามประเภทเครื่อง</h2><p class="msm-note">ข้อมูลระดับเครื่องจักรบันทึกแยกจาก Section Matrix</p></div><button type="button" data-msm-close>ปิด</button></div><div class="msm-controls"><label>ประเภทงาน<select data-msm-type>'+typeKeys.map(k=>'<option value="'+k+'" '+(k===selected?'selected':'')+'>'+esc(TYPES[k].label)+'</option>').join('')+'</select></label><label>ค้นหาพนักงาน<input data-msm-search value="'+esc(query)+'" placeholder="รหัสหรือชื่อ"></label></div><h3>หัวข้อ Skill Matrix · '+esc(type.label)+'</h3><p class="msm-note">หนึ่งบรรทัดต่อหนึ่งหัวข้อ · แก้รายการนี้แล้วกดบันทึกหัวข้อ โดยไม่เปลี่ยน Section Matrix</p><textarea class="msm-topics" data-msm-topics>'+esc(topics.join('\n'))+'</textarea><div class="msm-actions"><button type="button" data-msm-save-topics>บันทึกหัวข้อ</button><button type="button" data-msm-save-assignments class="secondary">บันทึกการกำหนดประเภทให้พนักงาน</button></div><div data-msm-status class="msm-note"></div><div class="msm-list"><table class="msm-table"><thead><tr><th>เข้าร่วม Matrix</th><th>รหัส</th><th>ชื่อ</th>'+topics.map(x=>'<th>'+esc(x)+'</th>').join('')+'<th>บันทึกระดับ</th></tr></thead><tbody>'+people.map(e=>{const assigned=(e.skillMachineTypes||[]).includes(selected),levels=e.machineSkillLevels?.[selected]||{};return '<tr data-msm-employee="'+esc(e.id)+'"><td><input type="checkbox" data-msm-assigned '+(assigned?'checked':'')+'></td><td>'+esc(e.id)+'</td><td>'+esc(e.thaiName||e.name||'')+'</td>'+topics.map(t=>'<td><select data-msm-level="'+esc(slug(t))+'"><option value="">-</option>'+[1,2,3,4,5].map(n=>'<option value="'+n+'" '+(Number(levels[slug(t)])===n?'selected':'')+'>'+n+'</option>').join('')+'</select></td>').join('')+'<td><button type="button" data-msm-save-levels>บันทึก</button></td></tr>'}).join('')+'</tbody></table></div><p class="msm-note">ระดับว่าง = ยังไม่ประเมิน · ระดับ 1–5 เก็บใน Machine Type Matrix แยกจากคะแนน Section</p></section>';
+   overlay.querySelector('[data-msm-close]').onclick=()=>overlay.remove();
+   overlay.querySelector('[data-msm-type]').onchange=e=>{selected=e.target.value;render()};
+   overlay.querySelector('[data-msm-search]').oninput=e=>{query=e.target.value;const start=e.target.selectionStart;render();const box=overlay.querySelector('[data-msm-search]');box.focus();box.setSelectionRange(start,start)};
+   overlay.querySelector('[data-msm-save-topics]').onclick=async()=>{try{const next=overlay.querySelector('[data-msm-topics]').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);if(!next.length)throw Error('ต้องมีอย่างน้อยหนึ่งหัวข้อ');await updateRoot(root=>{root.machineSkillMatrixTopics={...(root.machineSkillMatrixTopics||{}),[selected]:next}});state.topics[selected]=next;render();overlay.querySelector('[data-msm-status]').textContent='บันทึกหัวข้อแล้ว'}catch(err){alert(err.message)}};
+   overlay.querySelector('[data-msm-save-assignments]').onclick=async()=>{try{const assignments=[...overlay.querySelectorAll('[data-msm-employee]')].map(row=>({id:row.dataset.msmEmployee,checked:row.querySelector('[data-msm-assigned]').checked}));await updateRoot(root=>{const list=Array.isArray(root.employees)?root.employees:Object.values(root.employees||{});for(const item of assignments){const e=list.find(x=>String(x.id)===String(item.id));if(!e)continue;const types=new Set(e.skillMachineTypes||[]);item.checked?types.add(selected):types.delete(selected);e.skillMachineTypes=[...types]}root.employees=list});state=await read();render();overlay.querySelector('[data-msm-status]').textContent='บันทึกการกำหนดประเภทแล้ว'}catch(err){alert(err.message)}};
+   overlay.querySelectorAll('[data-msm-save-levels]').forEach(button=>button.onclick=async()=>{const row=button.closest('[data-msm-employee]'),id=row.dataset.msmEmployee,values={};row.querySelectorAll('[data-msm-level]').forEach(s=>{if(s.value)values[s.dataset.msmLevel]=Number(s.value)});try{await updateRoot(root=>{const list=Array.isArray(root.employees)?root.employees:Object.values(root.employees||{}),e=list.find(x=>String(x.id)===String(id));if(!e)throw Error('ไม่พบพนักงาน');e.machineSkillLevels={...(e.machineSkillLevels||{}),[selected]:{...(e.machineSkillLevels?.[selected]||{}),...values}};root.employees=list});state=await read();render();overlay.querySelector('[data-msm-status]').textContent='บันทึกระดับ Machine Matrix แล้ว'}catch(err){alert(err.message)}});
+  };
+  render();
+ }
+ window.PPMSSkillCatalog=window.PPMSSkillCatalog||{};
+ window.PPMSSkillCatalog.machineTypesForSection=section=>Object.entries(TYPES).filter(([,v])=>v.section===section).map(([id,v])=>({id,label:v.label}));
+ window.PPMSSkillCatalog.forMachineType=id=>{const t=TYPES[id];return t?[...new Set([...(SECTION_SKILLS[t.section]||[]),...(stateTopics()[id]||t.topics)])]:[]};
+ window.PPMSSkillCatalog.forSection=section=>SECTION_SKILLS[section]||[];
+ function stateTopics(){try{return JSON.parse(localStorage.getItem('ppms_machine_skill_topics_cache')||'{}')}catch{return{}}}
+ const observer=new MutationObserver(()=>{if(document.querySelector('.matrix-filter'))matrixButton()});
+ document.addEventListener('DOMContentLoaded',()=>{matrixButton();observer.observe(document.getElementById('app')||document.body,{childList:true,subtree:true})});
+})();
