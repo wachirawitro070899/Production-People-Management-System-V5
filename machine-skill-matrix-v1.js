@@ -30,7 +30,7 @@
   if(!admin())return alert('ต้องเข้าสู่ระบบ Admin ก่อน');
   style();if(document.getElementById('machineSkillMatrixOverlay'))return;
   const overlay=document.createElement('div');overlay.id='machineSkillMatrixOverlay';overlay.className='msm-overlay';document.body.append(overlay);
-  let state;try{state=await read()}catch(err){overlay.remove();return alert(err.message)}
+  let state;try{state=await read();localStorage.setItem('ppms_machine_skill_topics_cache',JSON.stringify(state.topics||{}))}catch(err){overlay.remove();return alert(err.message)}
   const typeKeys=Object.keys(TYPES);let selected=typeKeys[0],query='';
   const render=()=>{
    const type=TYPES[selected],saved=state.topics[selected],topics=(Array.isArray(saved)?saved:type.topics).map(String).filter(Boolean),people=state.employees.filter(e=>e&&e.id!=null&&e.section===type.section&&(!query||[e.id,e.name,e.thaiName].join(' ').toLowerCase().includes(query.toLowerCase()))).sort((a,b)=>String(a.id).localeCompare(String(b.id),undefined,{numeric:true}));
