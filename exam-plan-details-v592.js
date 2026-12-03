@@ -156,7 +156,7 @@
           }else if(trainingItems(cloud[q].training).length<5){
             const suggested=plan[q],oldTopics=trainingItems(cloud[q].training),newTopics=trainingItems(suggested.training),combined=[...oldTopics];
             for(const item of newTopics){if(combined.length>=6)break;if(!combined.some(existing=>existing.title===item.title))combined.push(item);}
-            plan[q]={...suggested,...cloud[q],training:combined.map(item=>item.title+(item.detail?' — '+item.detail:'')).join('\\n'),exam:combined.map(item=>item.title).join('\\n'),skillLinks:{...(cloud[q].skillLinks||{}),...(suggested.skillLinks||{})},_saved:false,_expectedSaved:cloud[q]};
+            plan[q]={...suggested,...cloud[q],training:combined.map(item=>item.title+(item.detail?' — '+item.detail:'')).join('\n'),exam:combined.map(item=>item.title).join('\n'),skillLinks:{...(cloud[q].skillLinks||{}),...(suggested.skillLinks||{})},_saved:false,_expectedSaved:cloud[q]};
           }else plan[q]={...cloud[q],_saved:true};
         }else if(Object.values(status?.[q]||{}).some(r=>r?.topic))plan[q]=defaults(ctx.section,true,ctx.machineType)[q];
       });
