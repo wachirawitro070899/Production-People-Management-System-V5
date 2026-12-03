@@ -33,12 +33,12 @@
   const k=key(input);if(plans.has(k)&&Date.now()-plans.get(k).at<60000)return plans.get(k);if(jobs.has(k))return jobs.get(k);
   const ctx=trainingContext(input);
   const job=(service.readPlan?service.readPlan(ctx):readTrainingValue('ppmsExamPlanDetails/'+ctx.year+'/'+ctx.sectionKey)).then(async data=>{
-   const quarter=quarterOf(input),saved=data?.[quarter],plan=saved||defaults(ctx.section)[quarter];
+   const quarter=quarterOf(input),saved=data?.[quarter],plan=saved||defaults(ctx.section,false,ctx.machineType)[quarter];
    if(!plan)throw Error('ไม่พบแผนอบรมสำหรับไตรมาสนี้');
    const topics=trainingItems(plan.training);if(!topics.length)throw Error('กรุณากำหนดหัวข้ออบรมก่อนออกข้อสอบ');
    const aligned=!!window.PPMSSkillTraining;
    const compiled=await Promise.all(topics.map(async topic=>{
-    const skillKey=window.PPMSSkillTraining?.resolve(ctx.section,topic,plan)||'';
+    const skillKey=window.PPMSSkillTraining?.resolve(ctx.section,topic,plan,ctx.machineType)||'';
     if(!window.PPMSTrainingLessons||!window.PPMSTrainingLessonEditor)return {...topic,skillKey};
     const lessonInput={ctx,q:quarter,quarter:plan,item:topic},deck=window.PPMSTrainingLessons.build(lessonInput),path=window.PPMSTrainingLessonEditor.identity(lessonInput);
     const record=await readTrainingValue(path);
