@@ -58,9 +58,40 @@
  }
  function detail(skill){return definitions[skill]?.[2]||'ทบทวนมาตรฐาน '+skill+' ของ Section ตรวจ Revision ฝึกตาม WI กับผู้สอน ตรวจยืนยันผล บันทึกและแจ้งความผิดปกติตามขั้นตอน'}
  function defaults(section,plan){
-  const list=skills(section);if(!list.length)return plan;
+  const list=[...new Map(skills(section).map(skill=>[normalize(skill),skill])).values()];if(!list.length)return plan;
+  const groups={Q1:[],Q2:[],Q3:[],Q4:[]};
+  const rules=[
+   ['Q1',/safety|ppe|machine operation|\\b5s\\b|communication|material control/i],
+   ['Q2',/die setup|first piece|quality check|welding operation|jig setup|parameter check|visual inspection|poka.yoke|program selection|tool offset|tool setup|thread inspection|angle inspection/i],
+   ['Q3',/measurement|drawing|specification|defect criteria|traceability|packing|oee record|erp|record|document control/i],
+   ['Q4',/problem solving|process improvement|training|coaching|project management|quality system|production planning|maintenance|repair|electrical|mechanical|spare|grinding|troubleshooting/i]
+  ];
+  list.forEach(skill=>{
+   const quarter=rules.find(([,pattern])=>pattern.test(skill))?.[0];
+   if(quarter)groups[quarter].push(skill);
+   else{
+    const target=Object.keys(groups).sort((a,b)=>groups[a].length-groups[b].length)[0];
+    groups[target].push(skill);
+   }
+  });
+  // Keep every quarter represented when the section has at least four skills.
+  if(list.length>=4)for(const quarter of Object.keys(groups)){
+   if(groups[quarter].length)continue;
+   const donor=Object.keys(groups).sort((a,b)=>groups[b].length-groups[a].length).find(key=>groups[key].length>1);
+   if(donor)groups[quarter].push(groups[donor].pop());
+  }
   const themes={Q1:'พื้นฐานและการปฏิบัติตามมาตรฐาน',Q2:'ฝึกปฏิบัติและตรวจยืนยันก่อนผลิต',Q3:'ทบทวนความผิดปกติและการควบคุมกระบวนการ',Q4:'ทบทวนประจำปีและประเมินความสามารถ'};
-  return Object.fromEntries(Object.entries(plan).map(([q,value])=>[q,{...value,training:list.map(k=>k+' — '+themes[q]+': '+detail(k)).join('\n'),exam:list.join('\n')}]))
+  const used=new Set();
+  return Object.fromEntries(Object.entries(plan).map(([q,value])=>{
+   let selected=groups[q]||[];
+   let training=selected.map(skill=>skill+' — '+themes[q]+': '+detail(skill));
+   if(!training.length){
+    const fallback=(String(value.training||'').split(/\\r?\\n/).map(line=>line.trim()).filter(Boolean).find(line=>!used.has(normalize(line)))||'ทบทวนมาตรฐานเฉพาะไตรมาส '+q);
+    training=[fallback];
+   }
+   training.forEach(line=>used.add(normalize(line)));
+   return [q,{...value,training:training.join('\\n'),exam:(selected.length?selected:training).map(item=>selected.length?item:item).join('\\n')}];
+  }));
  }
  function assessed(section,questions,answers){
   const out={};questions.forEach((q,i)=>{const key=skills(section).includes(q.skillKey)?q.skillKey:resolve(section,{title:q.skill});if(!key)return;const row=out[key]||={correct:0,total:0};row.total++;if(Number(answers['q'+(i+1)])===Number(q.correct))row.correct++});
