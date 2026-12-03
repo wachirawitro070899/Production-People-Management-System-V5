@@ -143,7 +143,8 @@
   function readPlan(ctx) {
     if (planRequests.has(ctx.key)) return planRequests.get(ctx.key);
     if ((!trainingRestReady() && !dbReady()) || navigator.onLine === false) return Promise.reject(new Error('ยังไม่เชื่อมต่อฐานข้อมูล'));
-    const request = Promise.all([readTrainingValue(ROOT + '/' + ctx.year + '/' + ctx.sectionKey),readTrainingValue(STATUS_ROOT+'/'+ctx.year+'/'+ctx.sectionKey)]).then(([cloud,status]) => {
+    const request = Promise.all([readTrainingValue(ROOT + '/' + ctx.year + '/' + ctx.sectionKey),readTrainingValue(STATUS_ROOT+'/'+ctx.year+'/'+ctx.sectionKey),ctx.machineType?readTrainingValue('ppms/machineSkillMatrixTopics/'+ctx.machineType):Promise.resolve(null)]).then(([cloud,status,machineTopics]) => {
+      if(ctx.machineType&&Array.isArray(machineTopics)){try{const cache=JSON.parse(localStorage.getItem('ppms_machine_skill_topics_cache')||'{}');cache[ctx.machineType]=machineTopics;localStorage.setItem('ppms_machine_skill_topics_cache',JSON.stringify(cache))}catch{}}
       const plan = defaults(ctx.section,false,ctx.machineType);
       const repeatedTraining=QUARTERS.map(q=>String(cloud?.[q]?.training||'').trim());
       const hasRepeatedSavedPlan=QUARTERS.every(q=>cloud?.[q])&&repeatedTraining[0]&&new Set(repeatedTraining).size===1;
@@ -724,7 +725,7 @@
         const quarterIndex = QUARTERS.indexOf(q);
         if (date && (Number(date.slice(0,4)) !== ctx.year || Math.floor((Number(date.slice(5,7))-1)/3) !== quarterIndex)) throw new Error('วันอบรมต้องอยู่ใน ' + q + ' ปี ' + ctx.year);
         const draft = {...plan, [q]: {
-          plannedDate:date, trainer:String(fd.get('trainer') || '').trim(), targetGroup:String(fd.get('targetGroup') || '').trim(), planStatus:String(fd.get('planStatus') || 'planned'),
+          plannedDate:date, trainer:String(fd.get('trainer') || '').trim(), targetGroup:String(fd.get('targetGroup') || '').trim(), planStatus:String(fd.get('planStatus') || 'planned'), machineType:ctx.machineType||'',
           training: String(fd.get('training') || '').trim(),
           exam:trainingItems(String(fd.get('training')||'')).map(item=>item.title).join('\n'),
           skillLinks:Object.fromEntries([...linkHost.querySelectorAll('select')].map(select=>[select.dataset.topic,select.value])),
