@@ -84,14 +84,23 @@
   const themes={Q1:'พื้นฐานและการปฏิบัติตามมาตรฐาน',Q2:'ฝึกปฏิบัติและตรวจยืนยันก่อนผลิต',Q3:'ทบทวนความผิดปกติและการควบคุมกระบวนการ',Q4:'ทบทวนประจำปีและประเมินความสามารถ'};
   const used=new Set();
   return Object.fromEntries(Object.entries(plan).map(([q,value])=>{
-   let selected=groups[q]||[];
+   const selected=groups[q]||[];
    let training=selected.map(skill=>skill+' — '+themes[q]+': '+detail(skill));
+   let exam=selected.length?selected.join('\\n'):training.join('\\n');
+   if(!machineType){
+    const sectionTraining=String(value.training||'').split('\\n').map(line=>line.trim()).filter(Boolean);
+    const mapped=new Set(sectionTraining.map(line=>resolve(section,{title:line},value,'')).filter(Boolean));
+    const matrixTraining=selected.filter(skill=>!mapped.has(skill)).map(skill=>skill+' — '+themes[q]+': '+detail(skill));
+    training=[...sectionTraining,...matrixTraining];
+    const sectionExam=String(value.exam||'').split('\\n').map(line=>line.trim()).filter(Boolean);
+    if(sectionExam.length)exam=sectionExam.join('\\n');
+   }
    if(!training.length){
-    const fallback=(String(value.training||'').split(/\\r?\\n/).map(line=>line.trim()).filter(Boolean).find(line=>!used.has(normalize(line)))||'ทบทวนมาตรฐานเฉพาะไตรมาส '+q);
+    const fallback=(String(value.training||'').split('\\n').map(line=>line.trim()).filter(Boolean).find(line=>!used.has(normalize(line)))||'ทบทวนมาตรฐานเฉพาะไตรมาส '+q);
     training=[fallback];
    }
    training.forEach(line=>used.add(normalize(line)));
-   return [q,{...value,training:training.join('\\n'),exam:(selected.length?selected:training).map(item=>selected.length?item:item).join('\\n')}];
+   return [q,{...value,training:training.join('\\n'),exam}];
   }));
  }
  function assessed(section,questions,answers){
