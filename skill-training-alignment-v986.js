@@ -122,6 +122,7 @@
     const training=titles.map((title,index)=>title+' — '+themes[q]+': '+detail(topicSkills[index])).join('\n');
     const skillLinks=Object.fromEntries(titles.map((title,index)=>[normalize(title),topicSkills[index]]));
     return [q,{...value,training,exam:titles.join('\n'),skillLinks}];
+  }));
   }
   return Object.fromEntries(Object.entries(plan).map(([q,value])=>{
    const lines=String(value.training||'').split(/\r?\n/).map(line=>line.trim()).filter(Boolean).slice(0,6);
