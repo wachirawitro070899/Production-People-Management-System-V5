@@ -59,49 +59,75 @@
  }
  function detail(skill){return definitions[skill]?.[2]||'ทบทวนมาตรฐาน '+skill+' ของ Section ตรวจ Revision ฝึกตาม WI กับผู้สอน ตรวจยืนยันผล บันทึกและแจ้งความผิดปกติตามขั้นตอน'}
  function defaults(section,plan,machineType=''){
-  const list=[...new Map(skills(section,machineType).map(skill=>[normalize(skill),skill])).values()];if(!list.length)return plan;
-  const groups={Q1:[],Q2:[],Q3:[],Q4:[]};
-  const rules=[
-   ['Q1',/safety|ppe|machine operation|\\b5s\\b|communication|material control/i],
-   ['Q2',/die setup|first piece|quality check|welding operation|jig setup|parameter check|visual inspection|poka.yoke|program selection|tool offset|tool setup|thread inspection|angle inspection/i],
-   ['Q3',/measurement|drawing|specification|defect criteria|traceability|packing|oee record|erp|record|document control/i],
-   ['Q4',/problem solving|process improvement|training|coaching|project management|quality system|production planning|maintenance|repair|electrical|mechanical|spare|grinding|troubleshooting/i]
-  ];
-  list.forEach(skill=>{
-   const quarter=rules.find(([,pattern])=>pattern.test(skill))?.[0];
-   if(quarter)groups[quarter].push(skill);
-   else{
-    const target=Object.keys(groups).sort((a,b)=>groups[a].length-groups[b].length)[0];
-    groups[target].push(skill);
+  const list=[...new Map(skills(section,machineType).map(skill=>[normalize(skill),skill])).values()];
+  const themes={Q1:'พื้นฐานและการปฏิบัติตามมาตรฐาน',Q2:'ฝึกปฏิบัติและตรวจยืนยันก่อนผลิต',Q3:'ควบคุมคุณภาพและสอบย้อนกลับ',Q4:'ทบทวนประจำปีและประเมินความสามารถ'};
+  const sectionSets={
+   'Stamping Section':{
+    Q1:[['ความปลอดภัยและจุดอันตรายงานปั๊ม','Safety'],['PPE และการใช้ Two-Hand Switch','Safety'],['ตรวจ Guard และ Interlock ก่อนเริ่มงาน','Machine Operation'],['มาตรฐาน WI และ Q-Point งานปั๊ม','Quality Check'],['5S และการจัดเก็บแม่พิมพ์/Material','5S'],['หยุดและแจ้งเมื่อเครื่องหรือชิ้นงานผิดปกติ','Machine Operation']],
+    Q2:[['การตรวจ Die และตำแหน่งติดตั้ง','Die Setup'],['การตรวจ Feeder และการป้อน Material','Machine Operation'],['ตรวจ Shut Height และ Stroke ตาม WI','Die Setup'],['ตรวจ First Piece ตาม Drawing/Q-Point','First Piece Inspection'],['การอนุมัติชิ้นแรกก่อนผลิตต่อ','First Piece Inspection'],['การบันทึกผลเริ่มงานและ OEE','OEE Record']],
+    Q3:[['การตรวจ Burr, Crack, Dent และรอยกด','Quality Check'],['การวัด Dimension ตาม Drawing','Measurement'],['การตรวจระหว่างผลิตตามความถี่','Quality Check'],['การแยกกักงาน NG ตั้งแต่ Last Good Check','Quality Check'],['การบันทึก Lot, Output และ NG','OEE Record'],['การสอบย้อนกลับ Material ถึงชิ้นงาน','Traceability']],
+    Q4:[['ทบทวน Safety และ WI ฉบับล่าสุด','Safety'],['ทบทวน Defect งานปั๊มจากปัญหาจริง','Quality Check'],['การดูแลแม่พิมพ์และสัญญาณการสึก','Die Setup'],['การตอบสนองเมื่อเครื่องหยุดหรือค่าเกิน','Machine Operation'],['การวิเคราะห์สาเหตุและป้องกันงานเสียซ้ำ','Quality Check'],['ประเมิน Skill Matrix และแผน OJT ปีถัดไป','Machine Operation']]
+   },
+   'Welding Section':{
+    Q1:[['ความปลอดภัยไฟฟ้า สะเก็ดไฟ และควันเชื่อม','Safety'],['PPE และการป้องกันแสงเชื่อม','Safety'],['ตรวจ Emergency Stop และอุปกรณ์ป้องกัน','Safety'],['มาตรฐาน WI และจำนวนจุดเชื่อม','Welding Operation'],['การจัดพื้นที่และ 5S จุดเชื่อม','5S'],['การหยุดและแจ้งเหตุผิดปกติของงานเชื่อม','Welding Operation']],
+    Q2:[['การตรวจ Jig และตำแหน่งจับยึด','Jig Setup'],['การตรวจ Welding Parameter ตาม WI','Parameter Check'],['การตรวจ Electrode ก่อนเริ่มงาน','Welding Operation'],['ลำดับการเชื่อมและการป้องกันข้ามจุด','Welding Operation'],['การตรวจชิ้นแรกและการอนุมัติ','Quality Check'],['การบันทึกผลตรวจและ Parameter','Parameter Check']],
+    Q3:[['การตรวจ Visual ตาม Q-Point','Visual Inspection'],['การตัดสิน Sample OK/NG งานเชื่อม','Visual Inspection'],['การตรวจ Weld Strength ตามวิธีที่กำหนด','Quality Check'],['การควบคุม Spatter, Burn และ Missing Weld','Quality Check'],['การแยกกัก NG และระบุ Lot','Quality Check'],['การทดสอบ Poka-Yoke และระบบป้องกันข้ามขั้นตอน','Poka-Yoke']],
+    Q4:[['ทบทวน Safety และมาตรฐานงานเชื่อม','Safety'],['ทบทวน Defect และ Complaint งานเชื่อม','Quality Check'],['การดูแล Electrode และกำหนดเปลี่ยน','Welding Operation'],['ทบทวน Parameter และการควบคุมการเปลี่ยนค่า','Parameter Check'],['การวิเคราะห์สาเหตุและป้องกันการเกิดซ้ำ','Quality Check'],['ประเมิน Skill Matrix และแผน OJT ปีถัดไป','Welding Operation']]
    }
-  });
-  // Keep every quarter represented when the section has at least four skills.
-  if(list.length>=4)for(const quarter of Object.keys(groups)){
-   if(groups[quarter].length)continue;
-   const donor=Object.keys(groups).sort((a,b)=>groups[b].length-groups[a].length).find(key=>groups[key].length>1);
-   if(donor)groups[quarter].push(groups[donor].pop());
+  };
+  const machineSets={
+   stamping_single:{
+    Q1:['ความปลอดภัยเครื่อง Single Press','ระบุชนิดและรหัส Single Die','การวาง Material ก่อนปั๊ม','ตรวจ Guard และ Interlock เครื่อง Single','ตรวจความพร้อมก่อนเริ่มงาน Single'],
+    Q2:['ตั้งและจัดแนว Single Die','ตรวจ Shut Height และ Stroke งาน Single','ตั้งระยะป้อน Material งาน Single','ตรวจ First Piece งาน Single ตาม Drawing','อนุมัติชิ้นแรกและบันทึก Setup Single'],
+    Q3:['ตรวจ Burr และ Crack ของงาน Single','วัด Dimension จุดสำคัญงาน Single','ควบคุมรอย Dent และรอยกดงาน Single','แยกกัก Lot เมื่อพบ Defect งาน Single','บันทึก Output และ NG ของเครื่อง Single'],
+    Q4:['ตรวจการสึกของ Single Die','ตอบสนอง Die ติดหรือชิ้นงานค้าง','ยืนยันคุณภาพหลังเปลี่ยน Single Die','วิเคราะห์ปัญหาซ้ำของงาน Single','ประเมินความสามารถผู้ปฏิบัติงาน Single']
+   },
+   stamping_progressive:{
+    Q1:['ความปลอดภัยเครื่อง Progressive Press','ระบุ Progressive Die และ Part Direction','ตรวจ Coil และการร้อย Material','ตรวจ Guard และ Die Protection','ตรวจ Scrap Chute ก่อนเริ่มงาน Progressive'],
+    Q2:['ตั้ง Progressive Die และตำแหน่งอ้างอิง','ตรวจ Feed Pitch และระยะป้อน Coil','ตรวจลำดับ Station และ Pilot','ตรวจ First Piece ทุกจุดงาน Progressive','อนุมัติชิ้นแรกและบันทึก Setup Progressive'],
+    Q3:['ตรวจ Burr/Crack แยกตาม Station','ตรวจครีบและเศษ Scrap ค้างใน Die','วัด Dimension จุดควบคุม Progressive','ควบคุม NG ตั้งแต่ Last Good Check','บันทึก Output, Scrap และ Downtime'],
+    Q4:['ตรวจ Die Protection และ Sensor ระหว่างผลิต','ตอบสนองเมื่อ Feed ผิด Pitch หรือ Scrap ติด','ตรวจสภาพ Punch/Die ตามรอบ','วิเคราะห์ Defect ตาม Station และป้องกันซ้ำ','ประเมิน Skill Matrix งาน Progressive']
+   },
+   welding_co2:{
+    Q1:['ความปลอดภัย CO₂ Welding และควันเชื่อม','ติดตั้ง Wire และตรวจการป้อนลวด','ตรวจ Gas Cylinder, Regulator และสายแก๊ส','ตรวจ Torch, Nozzle และ Tip ก่อนเริ่มงาน','ตรวจฉนวน สายเชื่อม และ Emergency Stop'],
+    Q2:['ตรวจ Current, Voltage และ Wire Speed','ตั้งระยะ Torch และมุมเดินแนวเชื่อม','ฝึกควบคุมความเร็วและ Weld Bead','ตรวจ Jig และตำแหน่งชิ้นงาน CO₂','ยืนยันชิ้นแรกและบันทึก Parameter CO₂'],
+    Q3:['ตรวจ Weld Bead ต่อเนื่องและขนาดแนวเชื่อม','ตัดสิน Porosity, Undercut และ Spatter','ตรวจ Missing Weld และตำแหน่งเชื่อม','ทดสอบคุณภาพแนวเชื่อมตามมาตรฐาน','แยกกักงาน NG และสอบย้อนกลับ Lot CO₂'],
+    Q4:['ตรวจอายุ Wire และสภาพวัสดุสิ้นเปลือง','ดูแล Torch, Liner, Tip และ Nozzle','ตอบสนองเมื่อ Gas/Arc/Feed ผิดปกติ','ทบทวน Defect และแก้ปัญหางาน CO₂','ประเมิน Skill Matrix และ OJT งาน CO₂']
+   },
+   welding_spot:{
+    Q1:['ความปลอดภัย Spot Welding และจุดหนีบ','ตรวจ Electrode Cap และสภาพหัวเชื่อม','ตรวจสายไฟ น้ำหล่อเย็น และ Emergency Stop','ตรวจ Jig และตำแหน่งจับยึดก่อนเริ่มงาน','ตั้งพื้นที่และ 5S จุด Spot Welding'],
+    Q2:['ตรวจแนวศูนย์ Electrode และระยะกด','ตรวจ Current, Time และ Pressure ตาม WI','ตั้งตำแหน่งชิ้นงานและลำดับเชื่อม Spot','ตรวจแรงกดและสภาพผิว Electrode','ยืนยันชิ้นแรกและบันทึก Parameter Spot'],
+    Q3:['ตรวจรอยเชื่อมและตำแหน่ง Nugget','ฝึก Weld Strength Test ตามมาตรฐาน','ตัดสิน Weak Weld, Burn และ Missing Weld','ตรวจสภาพผิวหลัง Spot Welding','แยกกัก NG และระบุเครื่อง/กะ/Lot'],
+    Q4:['แต่งและเปลี่ยน Electrode ตามเกณฑ์','ทบทวนความถี่ตรวจ Electrode ตาม WI','ตอบสนองเมื่อ Weld Strength ไม่ผ่าน','วิเคราะห์ Defect ซ้ำและยืนยันผลแก้ไข','ประเมิน Skill Matrix และ OJT Spot Welding']
+   },
+   welding_projection:{
+    Q1:['ความปลอดภัย Projection Welding และจุดหนีบ','ตรวจ Projection บนชิ้นงานก่อนเชื่อม','ตรวจ Electrode Alignment และผิวสัมผัส','ตรวจ Jig และอุปกรณ์จับยึด Projection','ตรวจ Emergency Stop และระบบหล่อเย็น'],
+    Q2:['ตรวจ Current, Time และ Pressure งาน Projection','ตั้งตำแหน่ง Workpiece และ Projection','ตรวจแรงกดและหน้าสัมผัส Electrode','ควบคุมลำดับ Projection Weld ตาม WI','ยืนยันชิ้นแรกและบันทึก Parameter'],
+    Q3:['ตรวจรอยยุบและสภาพ Projection หลังเชื่อม','ทดสอบ Projection Weld ตามเกณฑ์','ตัดสิน Weak Weld, Burn และ Missing Projection','ตรวจความแข็งแรงและตำแหน่งรอยเชื่อม','แยกกัก NG พร้อมระบุ Lot และจุดเชื่อม'],
+    Q4:['ตรวจสภาพ Electrode และหน้าสัมผัส Projection','ทบทวนมาตรฐานเปลี่ยน/แต่ง Electrode','ตอบสนองเมื่อ Projection ไม่หลอมติด','วิเคราะห์ Defect ซ้ำและตรวจประสิทธิผล','ประเมิน Skill Matrix งาน Projection']
+   }
+  };
+  const custom=machineType?machineSets[machineType]:sectionSets[section];
+  if(custom&&list.length){
+   const skillFor=(title,index)=>{
+    const text=title.toLowerCase();
+    const keys=[['safety|ppe|emergency|ความปลอดภัย|ฉุกเฉิน','Safety'],['die|แม่พิมพ์|ตั้ง|feed|coil|pitch|station|scrap|stroke|alignment','Die Setup'],['first piece|ชิ้นแรก|อนุมัติ','First Piece Inspection'],['parameter|current|voltage|pressure|wire speed|พารามิเตอร์','Parameter Check'],['jig|จับยึด|ตำแหน่ง workpiece','Jig Setup'],['visual|bead|weld|เชื่อม|electrode|electrode|projection|porosity|spatter|burn|missing|defect|งานเสีย|รอยเชื่อม','Visual Inspection'],['measurement|dimension|วัด|มิติ','Measurement'],['lot|บันทึก|output|downtime|สอบย้อน','Traceability'],['5s|พื้นที่|จัดเก็บ','5S'],['abnormal|ตอบสนอง|หยุด|ผิดปกติ|ปัญหา','Machine Operation']];
+    const matched=keys.find(([pattern])=>new RegExp(pattern,'i').test(text));
+    const alias=matched?.[1];
+    return list.find(skill=>normalize(skill)===normalize(alias))||list[index%list.length];
+   };
+   return Object.fromEntries(Object.entries(plan).map(([q,value])=>{
+    const titles=custom[q]||[],topicSkills=titles.map(skillFor);
+    const training=titles.map((title,index)=>title+' — '+themes[q]+': '+detail(topicSkills[index])).join('\n');
+    const skillLinks=Object.fromEntries(titles.map((title,index)=>[normalize(title),topicSkills[index]]));
+    return [q,{...value,training,exam:titles.join('\n'),skillLinks}];
+   }));
   }
-  const themes={Q1:'พื้นฐานและการปฏิบัติตามมาตรฐาน',Q2:'ฝึกปฏิบัติและตรวจยืนยันก่อนผลิต',Q3:'ทบทวนความผิดปกติและการควบคุมกระบวนการ',Q4:'ทบทวนประจำปีและประเมินความสามารถ'};
-  const used=new Set();
   return Object.fromEntries(Object.entries(plan).map(([q,value])=>{
-   const selected=groups[q]||[];
-   let training=selected.map(skill=>skill+' — '+themes[q]+': '+detail(skill));
-   let exam=selected.length?selected.join('\\n'):training.join('\\n');
-   if(!machineType){
-    const sectionQuarterSkills={
-     'Stamping Section':{Q1:['Safety','Machine Operation'],Q2:['Die Setup','First Piece Inspection'],Q3:['Quality Check','OEE Record'],Q4:['5S','Machine Operation']},
-     'Welding Section':{Q1:['Safety','Welding Operation'],Q2:['Jig Setup','Parameter Check'],Q3:['Visual Inspection','Poka-Yoke'],Q4:['5S','Welding Operation']}
-    };
-    const sectionSkills=sectionQuarterSkills[section]?.[q]||selected;
-    training=sectionSkills.map(skill=>skill+' — '+themes[q]+': '+detail(skill));
-    exam=sectionSkills.join('\\n');
-   }
-   if(!training.length){
-    const fallback=(String(value.training||'').split('\\n').map(line=>line.trim()).filter(Boolean).find(line=>!used.has(normalize(line)))||'ทบทวนมาตรฐานเฉพาะไตรมาส '+q);
-    training=[fallback];
-   }
-   training.forEach(line=>used.add(normalize(line)));
-   return [q,{...value,training:training.join('\\n'),exam}];
+   const lines=String(value.training||'').split(/\r?\n/).map(line=>line.trim()).filter(Boolean).slice(0,6);
+   const training=lines.join('\n');
+   const exam=lines.map(line=>line.split(/\s+—\s+/)[0]).join('\n');
+   return [q,{...value,training,exam}];
   }));
  }
  function assessed(section,questions,answers){
