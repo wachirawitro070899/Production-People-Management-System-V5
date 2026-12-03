@@ -48,9 +48,10 @@
  'Troubleshooting':['วิเคราะห์ขัดข้อง','troubleshooting|breakdown|defect|สาเหตุ','วิเคราะห์อาการและ Defect ที่สัมพันธ์กับแม่พิมพ์ แยกสาเหตุ ทดลองแก้โดยผู้มีหน้าที่และยืนยันผล']
  });
  const skills=(section,machineType='')=>[...(machineType?(window.PPMSSkillCatalog?.forMachineType(machineType)||[]):(window.PPMSSkillCatalog?.forSection(section)||[]))];
- function resolve(section,item,plan){
-  const linked=plan?.skillLinks?.[normalize(item.title)];if(skills(section).includes(linked))return linked;
-  const list=skills(section),title=normalize(item.title),exact=list.find(k=>normalize(k)===title||normalize(definitions[k]?.[0])===title);if(exact)return exact;
+ function resolve(section,item,plan,machineType=''){
+  const type=machineType||plan?.machineType||'',list=skills(section,type);
+  const linked=plan?.skillLinks?.[normalize(item.title)];if(list.includes(linked))return linked;
+  const title=normalize(item.title),exact=list.find(k=>normalize(k)===title||normalize(definitions[k]?.[0])===title);if(exact)return exact;
   const preferred=[[/first.piece|ชิ้นแรก/,'First Piece Inspection'],[/parameter|พารามิเตอร์/,'Parameter Check'],[/die|แม่พิมพ์|ตั้งเครื่อง/,'Die Setup'],[/wi|sop/,'Machine Operation'],[/q.point|quality|ng.control|sample/,'Quality Check']].find(([pattern,key])=>pattern.test(item.title.toLowerCase())&&list.includes(key));
   if(preferred)return preferred[1];
   const matches=list.filter(k=>definitions[k]&&new RegExp(definitions[k][1],'i').test(item.title));
@@ -97,6 +98,6 @@
   const out={};questions.forEach((q,i)=>{const key=skills(section).includes(q.skillKey)?q.skillKey:resolve(section,{title:q.skill});if(!key)return;const row=out[key]||={correct:0,total:0};row.total++;if(Number(answers['q'+(i+1)])===Number(q.correct))row.correct++});
   for(const row of Object.values(out))row.score=Math.round(row.correct/row.total*100);return out;
  }
- function badge(section,item,plan){const key=resolve(section,item,plan);return '<small class="training-skill-link">'+(key?'Skill Matrix: '+window.PPMSTrainingPlanService.esc(key):'หัวข้อเสริม — ยังไม่เชื่อม Skill Matrix')+'</small>'}
+ function badge(section,item,plan){const key=resolve(section,item,plan,plan?.machineType||'');return '<small class="training-skill-link">'+(key?'Skill Matrix: '+window.PPMSTrainingPlanService.esc(key):'หัวข้อเสริม — ยังไม่เชื่อม Skill Matrix')+'</small>'}
  window.PPMSSkillTraining={skills,resolve,detail,defaults,assessed,badge,normalize};
 })();
