@@ -805,12 +805,20 @@
     clearTimeout(window.__examPlanDetailTimer);
     window.__examPlanDetailTimer = setTimeout(() => { renamePlanLabels(); enhance(); }, 80);
   });
-  document.addEventListener('DOMContentLoaded', () => {
+  let booted = false;
+  function boot() {
+    if (booted) return;
+    booted = true;
     addStyle();
     renamePlanLabels();
     const app = document.querySelector('#app');
     if (app) observer.observe(app, { childList: true, subtree: true });
     enhance();
-  });
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot, { once: true });
+  } else {
+    boot();
+  }
 })();
 
