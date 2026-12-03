@@ -141,7 +141,16 @@
     if ((!trainingRestReady() && !dbReady()) || navigator.onLine === false) return Promise.reject(new Error('ยังไม่เชื่อมต่อฐานข้อมูล'));
     const request = Promise.all([readTrainingValue(ROOT + '/' + ctx.year + '/' + ctx.sectionKey),readTrainingValue(STATUS_ROOT+'/'+ctx.year+'/'+ctx.sectionKey)]).then(([cloud,status]) => {
       const plan = defaults(ctx.section);
-      QUARTERS.forEach(q => { if (cloud?.[q]) plan[q] = {...cloud[q], _saved:true};else if(Object.values(status?.[q]||{}).some(r=>r?.topic))plan[q]=defaults(ctx.section,true)[q]; });
+      const repeatedTraining=QUARTERS.map(q=>String(cloud?.[q]?.training||'').trim());
+      const hasRepeatedSavedPlan=QUARTERS.every(q=>cloud?.[q])&&repeatedTraining[0]&&new Set(repeatedTraining).size===1;
+      QUARTERS.forEach(q => {
+        if(cloud?.[q]){
+          // Repair legacy saved plans made from the same Skill Matrix list for every quarter.
+          plan[q]=hasRepeatedSavedPlan
+            ? {...cloud[q],training:plan[q].training,exam:plan[q].exam,skillLinks:{},_saved:true,_expectedSaved:cloud[q]}
+            : {...cloud[q],_saved:true};
+        }else if(Object.values(status?.[q]||{}).some(r=>r?.topic))plan[q]=defaults(ctx.section,true)[q];
+      });
       try { localWrite(ctx.key, plan); } catch (_) {}
       freshPlans.set(ctx.key, {plan, at:Date.now()});
       return plan;
@@ -156,7 +165,8 @@
     const next = {...plan[q], updatedAt:new Date().toISOString()}; delete next._saved;
     let matched = false;
     const result = await ensureFirebase().ref(ROOT + '/' + ctx.year + '/' + ctx.sectionKey + '/' + q).transaction(current => {
-      matched = canonical(current || null) === canonical(expected || null);
+      const compareValue=expected?._expectedSaved||expected||null;
+      matched = canonical(current || null) === canonical(compareValue);
       return matched ? next : current; // A cold SDK cache may start at null; let the server retry without changing data.
     });
     if (!result.committed || !matched) throw new Error('แผนถูกแก้ไขจากเครื่องอื่น กรุณาปิดแล้วเปิดแผนใหม่');
