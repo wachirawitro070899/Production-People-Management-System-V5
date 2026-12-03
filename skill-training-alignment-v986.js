@@ -117,11 +117,11 @@
     return list.find(skill=>normalize(skill)===normalize(alias))||list[index%list.length];
    };
    return Object.fromEntries(Object.entries(plan).map(([q,value])=>{
-    const titles=custom[q]||[],topicSkills=titles.map(skillFor);
+    const entries=custom[q]||[],titles=entries.map(entry=>Array.isArray(entry)?entry[0]:entry);
+    const topicSkills=entries.map((entry,index)=>Array.isArray(entry)?(list.find(skill=>normalize(skill)===normalize(entry[1]))||list[index%list.length]):skillFor(entry,index));
     const training=titles.map((title,index)=>title+' — '+themes[q]+': '+detail(topicSkills[index])).join('\n');
     const skillLinks=Object.fromEntries(titles.map((title,index)=>[normalize(title),topicSkills[index]]));
     return [q,{...value,training,exam:titles.join('\n'),skillLinks}];
-   }));
   }
   return Object.fromEntries(Object.entries(plan).map(([q,value])=>{
    const lines=String(value.training||'').split(/\r?\n/).map(line=>line.trim()).filter(Boolean).slice(0,6);
