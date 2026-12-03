@@ -428,7 +428,14 @@
     host.__trainingContext=ctx;host.__trainingPlan=plan;
     let planStatusMessage = '', planRetry = false;
     const controls = document.querySelector('.exam-plan-controls');
-    controls?.after(host);
+    const examTable = document.querySelector('#combinedExaminationPlan');
+    if (controls) controls.after(host);
+    else if (examTable?.parentNode) examTable.parentNode.insertBefore(host, examTable);
+    else {
+      const anchor = select.closest('.panel, section, form') || title.parentElement;
+      anchor?.after(host);
+    }
+    if (!host.isConnected) return;
     const render = () => {
       if (!document.body.contains(host)) return;
       host.innerHTML = '<div class="exam-detail-title"><div><h3>แผนการเทรนนิ่ง Q1–Q4</h3><p>' +
