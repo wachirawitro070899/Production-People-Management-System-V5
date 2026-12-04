@@ -28,15 +28,18 @@
   return firebase.database();
  };
  function matrixContext() {
-  const section = document.getElementById('matrixSection')?.value;
+  const matrixSection = document.getElementById('matrixSection');
+  const section = (matrixSection || document.getElementById('examPlanSection'))?.value;
   if (!section || !isEditor()) return null;
+  const defaultSkills = window.PPMSSkillCatalog?.forSection?.(section) || [];
+  if (!matrixSection) return {section, defaultSkills, people:[], catalogOnly:true};
   const ids = new Set([...document.querySelectorAll('.skill-matrix-table .emp-col[data-skill-edit]')].map(cell=>cell.dataset.skillEdit));
   const runtime = window.PPMS_RUNTIME?.monthReportContext?.();
   if (!runtime?.isAdmin) return null;
   const sorting = document.getElementById('matrixSortingGroup');
   return {
    section,sortingGroup:sorting?.selectedOptions[0]?.textContent||'',
-   defaultSkills:api.forSection?.(section)||[],
+   defaultSkills,
    people:(runtime.employees||[]).filter(person=>ids.has(String(person.id)))
   };
  }
@@ -45,6 +48,7 @@
   const next = value || {};
   config = next;
   try { localStorage.setItem(cacheKey, JSON.stringify(config)); } catch {}
+  syncTrainingPicker();
  }
  function topicRows(rows) {
   return Array.isArray(rows) ? rows.filter(row => row && typeof row.id === 'string' && typeof row.label === 'string') : [];
@@ -72,10 +76,13 @@
    return {id:key,label:String(label)};
   });
  }
- api.sectionTopics = configuredSection;
- api.sectionLabel = (section,id) => configuredSection(section)?.find(topic => topic.id === id)?.label;
- api.machineTypesForSection = section => typesFor(section).map(([id,type]) => ({id,label:type.label}));
- api.forMachineType = id => typeTopics(id).map(topic => topic.label);
+ const catalogMethods = {
+  sectionTopics:configuredSection,
+  sectionLabel:(section,id)=>configuredSection(section)?.find(topic=>topic.id===id)?.label,
+  machineTypesForSection:section=>typesFor(section).map(([id,type])=>({id,label:type.label})),
+  forMachineType:id=>typeTopics(id).map(topic=>topic.label)
+ };
+ Object.assign(api,catalogMethods);
  function updateCatalog(path,value) {
   if (!isEditor()) throw Error('บัญชีนี้ไม่มีสิทธิ์แก้ไข Skill Matrix');
   window.PPMSAccess?.assertWrite();
@@ -97,8 +104,29 @@
   });
   if (!result.committed) throw Error('รายชื่อหรือแผนกเปลี่ยน กรุณาเปิดตารางใหม่');
  }
+ function syncTrainingPicker() {
+  const section = document.getElementById('examPlanSection')?.value;
+  const picker = document.querySelector('#examPlanDetailsV592 [data-plan-machine-type]');
+  if (!section || !picker) return;
+  const types = typesFor(section);
+  const existing = Array.from(picker.options).slice(1);
+  if (existing.length === types.length && types.every(([id],index)=>id===existing[index].value)) return;
+  const current = picker.value;
+  // Keep the existing combined option and change handler supplied by the plan page.
+  picker.options.length = 1;
+  for (const [id,type] of types) {
+   const option = document.createElement('option');
+   option.value = id;
+   option.textContent = type.label;
+   picker.add(option);
+  }
+  picker.value = types.some(([id])=>id===current) ? current : '';
+ }
  function mount() {
-  const filter = document.querySelector('.matrix-filter');
+  const currentCatalog = window.PPMSSkillCatalog ||= {};
+  if(currentCatalog.machineTypesForSection !== catalogMethods.machineTypesForSection)Object.assign(currentCatalog,catalogMethods);
+  syncTrainingPicker();
+  const filter = document.querySelector('.matrix-filter, .exam-plan-controls');
   if (!filter || !isEditor() || filter.querySelector('[data-skill-catalog-actions]')) return;
   const actions = document.createElement('div');
   actions.dataset.skillCatalogActions = '';
@@ -153,7 +181,7 @@
    const topics = mode==='section' ? configuredSection(section) || context.defaultSkills.map(id=>({id,label:id})) : typeTopics(selected);
    const typePicker = mode==='type' ? '<div class="msm-actions"><label>ประเภทงาน <select data-type '+(!types.length?'disabled':'')+'>'+types.map(([id,item])=>'<option value="'+esc(id)+'" '+(id===selected?'selected':'')+'>'+esc(item.label)+'</option>').join('')+'</select></label><form class="msm-actions" data-add-type><label>ชื่อประเภทงานใหม่ <input name="label" required maxlength="80" placeholder="เช่น ประเภทเครื่องหรือกลุ่มสินค้า"></label><button type="submit">เพิ่มประเภทงาน</button></form></div>' : '';
    const topicEditor = mode==='section'||type ? '<h3>หัวข้อทักษะ'+(type?' · '+esc(type.label):'รวมแผนก')+'</h3><div data-topics>'+topics.map(topicMarkup).join('')+'</div><div class="msm-actions"><button type="button" class="secondary" data-add-topic>เพิ่มหัวข้อ</button><button type="button" data-save-topics>บันทึกหัวข้อ</button></div>' : '<p>เพิ่มประเภทงานเพื่อกำหนดหัวข้อและประเมินทักษะ</p>';
-   editor.innerHTML = typePicker+topicEditor+(mode==='section'||type?peopleMarkup(people,topics,mode==='section'?null:selected):'');
+   editor.innerHTML = typePicker+topicEditor+(!context.catalogOnly&&(mode==='section'||type)?peopleMarkup(people,topics,mode==='section'?null:selected):'');
    const picker = editor.querySelector('[data-type]');
    if (picker) picker.onchange=()=>{selected=picker.value;render();};
    const addType = editor.querySelector('[data-add-type]');
@@ -162,10 +190,12 @@
     const label=addType.elements.label.value.trim();
     if(!label || types.some(([,item])=>item.label.toLowerCase()===label.toLowerCase())){status.textContent='กรุณาระบุชื่อประเภทงานที่ยังไม่มี';return;}
     const id=uuid('type_');
-    const fresh={section,label,topics:context.defaultSkills.map(skill=>({id:uuid('topic_'),label:api.sectionLabel(section,skill)||skill}))};
+    const starterTopics = configuredSection(section) || context.defaultSkills.map(skill=>({label:skill}));
+    const topicNames = starterTopics.length ? starterTopics.map(topic=>topic.label) : ['มาตรฐานการปฏิบัติงาน'];
+    const fresh={section,label,topics:topicNames.map(name=>({id:uuid('topic_'),label:name}))};
     void run(async()=>{
      await updateCatalog('types/'+id,fresh);
-     config={...config,types:{...config.types,[id]:fresh}};
+     acceptConfig({...config,types:{...config.types,[id]:fresh}});
      selected=id;
      render('เพิ่มประเภทงานแล้ว แก้หัวข้อให้ตรงกับงานจริงได้');
     });
@@ -188,7 +218,7 @@
     }else{
      const updated={section,label:type.label,topics:next};
      await updateCatalog('types/'+selected,updated);
-     config={...config,types:{...config.types,[selected]:updated}};
+     acceptConfig({...config,types:{...config.types,[selected]:updated}});
     }
     render('บันทึกหัวข้อแล้ว');
    });
@@ -265,7 +295,12 @@
  }
  function boot() {
   const app=document.getElementById('app');
-  if(app)new MutationObserver(mount).observe(app,{childList:true});
+  if(app)new MutationObserver(records=>{
+   if(records.some(record=>record.target===app||Array.from(record.addedNodes).some(node=>
+    node.nodeType===1&&(node.matches('#examPlanDetailsV592, [data-plan-machine-type]')||
+     node.querySelector('[data-plan-machine-type]'))
+   )))mount();
+  }).observe(app,{childList:true,subtree:true});
   mount();
   try { db().ref(catalogPath).on('value',snap=>acceptConfig(snap.val()),()=>{}); } catch {}
  }
