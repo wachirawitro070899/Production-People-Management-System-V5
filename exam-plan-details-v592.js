@@ -192,8 +192,7 @@
   function recordKey(ctx, q, topicIndex) {
     return ctx.year + '__' + ctx.sectionKey + '__' + q + '__' + topicIndex;
   }
-  function roster(ctx) {
-    const source = window.PPMS_RUNTIME?.monthReportContext?.();
+  function roster(ctx, source = window.PPMS_RUNTIME?.monthReportContext?.()) {
     if (!source?.allowed) return [];
     const api = window.PPMSOrganizationScope;
     return (source.employees || []).filter(e => {
@@ -241,10 +240,20 @@
     const state=topicState(ctx,q,item);
     return '<span class="training-progress-badge '+state.className+'" data-training-topic-status="'+item.index+'" data-quarter="'+q+'" data-training-status="'+state.key+'" title="'+esc(state.detail)+'">'+esc(state.label)+'</span>';
   }
-  function examProgress(ctx,q) {
-    const source = window.PPMS_RUNTIME?.monthReportContext?.(), people = roster(ctx), ids = new Set(people.map(e=>String(e.id))), results = new Map();
-    const deleted=new Set(source?.deletedExamKeys||[]);
-    for (const r of [...(window.PPMSQuarterlyTraining?.notifications(ctx)||[]),...(source?.examResults || [])]) {
+  function examProgressSnapshot(ctx) {
+    const source = window.PPMS_RUNTIME?.monthReportContext?.();
+    const people = source ? roster(ctx, source) : [];
+    return {
+      source, people,
+      ids: new Set(people.map(e => String(e.id))),
+      deleted: new Set(source?.deletedExamKeys || []),
+      records: [...(source ? window.PPMSQuarterlyTraining?.notifications(ctx, source) || [] : []), ...(source?.examResults || [])]
+    };
+  }
+  function examProgress(ctx, q, snapshot = examProgressSnapshot(ctx)) {
+    const { source, people, ids, deleted, records } = snapshot;
+    const results = new Map();
+    for (const r of records) {
       if (r.recordKey && deleted.has(r.recordKey)) continue;
       if (r.deleted || r.forcedExit === true || !ids.has(String(r.employeeId)) || (r.examType || 'quarterly') !== 'quarterly' || r.quarter !== q) continue;
       const date = String(r.date || r.createdAt || ''), year = /^\d{4}-\d{2}-\d{2}$/.test(date) ? Number(date.slice(0,4)) : Number.isFinite(new Date(date).getTime()) ? Number(new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Bangkok',year:'numeric'}).format(new Date(date))) : null;
@@ -254,9 +263,9 @@
     }
     return {people,results,available:!!source?.allowed};
   }
-  function quarterProgress(ctx,q,quarter) {
+  function quarterProgress(ctx,q,quarter,snapshot) {
     const items = trainingItems(quarter.training), complete = items.filter(item=>trainingDone(topicSummary(ctx,q,item))).length;
-    const {people,results,available} = examProgress(ctx,q), all = items.length > 0 && complete === items.length;
+    const {people,results,available} = examProgress(ctx,q,snapshot), all = items.length > 0 && complete === items.length;
     const label = all ? 'อบรมเสร็จแล้ว' + (!available || !people.length ? '' : results.size === people.length ? ' • สอบเสร็จแล้ว' : ' • พร้อมสอบ') : complete ? 'กำลังอบรม' : recordSummaries.get(ctx.key)?.loaded ? 'รออบรม' : recordSummaries.get(ctx.key)?.error ? 'ยังตรวจสอบสถานะไม่ได้' : 'กำลังตรวจสอบสถานะ';
     return '<div class="training-quarter-progress" data-quarter-progress="'+q+'"><b>'+label+'</b><span>อบรมเรียบร้อยแล้ว '+complete+' / '+items.length+' หัวข้อ</span><span>'+(available ? 'สอบประจำไตรมาสแล้ว '+results.size+' / '+people.length+' คน • เหลือสอบ '+(people.length-results.size)+' คน' : 'เข้าสู่ระบบเพื่อดูสถานะสอบ')+'</span><small>ผลสอบอิงข้อสอบประจำไตรมาสของ Section นี้ แยกจากหลักฐานอบรมแต่ละหัวข้อ</small></div>';
   }
@@ -406,11 +415,11 @@
   function planMeta(data) {
     return '<dl class="training-plan-meta"><div><dt>กำหนดอบรม</dt><dd>' + esc(data.plannedDate || 'ยังไม่กำหนดวัน') + '</dd></div><div><dt>ผู้สอน / ผู้รับผิดชอบ</dt><dd>' + esc(data.trainer || 'ยังไม่ระบุ') + '</dd></div><div><dt>กลุ่มเป้าหมาย</dt><dd>' + esc(data.targetGroup || 'พนักงานทุกคนใน Section') + '</dd></div></dl>';
   }
-  function cardHtml(q, data, ctx) {
+  function cardHtml(q, data, ctx, snapshot) {
     const months = {Q1:'ม.ค.–มี.ค.',Q2:'เม.ย.–มิ.ย.',Q3:'ก.ค.–ก.ย.',Q4:'ต.ค.–ธ.ค.'};
     return '<article class="exam-detail-card" data-training-quarter="' + q + '"><div class="exam-detail-head"><h4>' + q + '</h4><span>' + months[q] + '</span></div>' +
       '<p class="training-plan-state">' + (data._saved ? esc(planStates[data.planStatus] || planStates.planned) : 'แผนแนะนำ · ยังไม่ได้บันทึก') + '</p>' +
-      quarterProgress(ctx,q,data) +
+      quarterProgress(ctx,q,data,snapshot) +
       '<h5>หัวข้อการเทรนนิ่ง (' + trainingItems(data.training).length + ')</h5><ol class="training-plan-topics">' + trainingItems(data.training).map(item => '<li><button type="button" data-plan-topic="' + item.index + '" data-quarter="' + q + '">' + esc(item.title) + '</button>' + (window.PPMSSkillTraining?.badge(ctx.section,item,data)||'') + topicBadge(ctx,q,item) + '<button type="button" class="training-slides-action no-print" data-plan-slides="'+item.index+'" data-quarter="'+q+'">เปิดสไลด์อบรม</button>' + '<button type="button" class="training-materials-action no-print" data-plan-materials="'+item.index+'" data-quarter="'+q+'">'+(isAdmin()?'ไฟล์สไลด์ / อัปโหลด':'ไฟล์สไลด์ที่จัดเก็บ')+'</button>' + '<button type="button" class="training-signature-action no-print" data-plan-signature="'+item.index+'" data-quarter="'+q+'">พิมพ์ใบลงชื่ออบรม</button>' + (isAdmin()?'<button type="button" class="training-evidence-action no-print" data-plan-evidence="'+item.index+'" data-quarter="'+q+'">บันทึกอบรม / หลักฐาน</button>':'') + '</li>').join('') + '</ol>' +
       planMeta(data) + '<p><b>วิธีอบรม:</b> ' + esc(data.method || '-') + '</p><div class="actions no-print"><button type="button" class="exam-detail-view-button" data-exam-detail-view="' + q + '">ดูรายละเอียด ' + q + '</button>' + (isAdmin() ? '<button type="button" class="secondary" data-plan-edit="' + q + '">แก้ไขแผน ' + q + '</button>' : '') + '</div></article>';
   }
@@ -444,9 +453,10 @@
     if (!host.isConnected) return;
     const render = () => {
       if (!document.body.contains(host)) return;
+      const examSnapshot = examProgressSnapshot(ctx);
       host.innerHTML = '<div class="exam-detail-title"><div><h3>แผนการเทรนนิ่ง Q1–Q4</h3><p>' +
         esc(ctx.section) + ' • ปี ' + esc(ctx.year) + (ctx.machineType?' • '+esc(availableTypes.find(item=>item.id===ctx.machineType)?.label||ctx.machineType):' • Section Matrix') + '</p></div><button type="button" class="secondary no-print" data-training-refresh>อัปเดตสถานะ</button></div><label class="no-print">หัวข้อ Matrix<select data-plan-machine-type><option value="">Section Matrix (รวม Section)</option>'+availableTypes.map(item=>'<option value="'+esc(item.id)+'" '+(item.id===ctx.machineType?'selected':'')+'>'+esc(item.label)+'</option>').join('')+'</select></label><p class="modal-note">หัวข้อแนะนำสามารถปรับให้ตรงกับงานจริงของ Section · กดชื่อหัวข้อเพื่อดูเนื้อหาและแบบฟอร์มอบรม</p>' +
-        '<p class="modal-note">อบรมเสร็จแล้ว กดบันทึกอบรม / หลักฐาน แล้วเลือกยืนยันอบรมเสร็จ ระบบจะแสดงพร้อมสอบ • แนบรูป ใบลงชื่อ หรือ PDF เพิ่มเติมได้</p><p class="modal-note no-print" data-plan-sync role="status"></p><p class="modal-note no-print" data-evidence-sync role="status"></p><div class="exam-detail-grid">' + QUARTERS.map(q => cardHtml(q, plan[q] || defaults(ctx.section,false,ctx.machineType)[q],ctx)).join('') + '</div>';
+        '<p class="modal-note">อบรมเสร็จแล้ว กดบันทึกอบรม / หลักฐาน แล้วเลือกยืนยันอบรมเสร็จ ระบบจะแสดงพร้อมสอบ • แนบรูป ใบลงชื่อ หรือ PDF เพิ่มเติมได้</p><p class="modal-note no-print" data-plan-sync role="status"></p><p class="modal-note no-print" data-evidence-sync role="status"></p><div class="exam-detail-grid">' + QUARTERS.map(q => cardHtml(q, plan[q] || defaults(ctx.section,false,ctx.machineType)[q],ctx,examSnapshot)).join('') + '</div>';
       host.querySelectorAll('[data-plan-topic]').forEach(button => { button.onclick = () => openTrainingTopic(ctx, button.dataset.quarter, plan[button.dataset.quarter], Number(button.dataset.planTopic)); });
       host.querySelectorAll('[data-plan-slides]').forEach(button => { button.onclick = () => { const q=button.dataset.quarter,quarter=plan[q],item=trainingItems(quarter.training)[Number(button.dataset.planSlides)];window.PPMSTrainingLessons?.open({ctx,q,quarter,item},button); }; });
       host.querySelectorAll('[data-plan-materials]').forEach(button=>{button.onclick=()=>{const q=button.dataset.quarter,quarter=plan[q],item=trainingItems(quarter.training)[Number(button.dataset.planMaterials)];window.PPMSTrainingLessonFiles?.open({ctx,q,quarter,item},button);};});
@@ -800,7 +810,7 @@
     document.head.appendChild(style);
   }
   function renamePlanLabels() {
-    document.querySelectorAll('#nav button, #nav a, button, a').forEach(el => {
+    document.querySelectorAll('#nav button, #nav a').forEach(el => {
       const label = String(el.textContent || '').trim();
       if (label === 'Examination Plan') {
         el.textContent = 'Training & Examination Plan';
@@ -816,10 +826,13 @@
   window.addEventListener('ppms-quarterly-exams-changed',()=>{
     const host=document.getElementById('examPlanDetailsV592'),ctx=host?.__trainingContext,plan=host?.__trainingPlan;
     if(!ctx||!plan)return;
-    for(const q of QUARTERS){const quarter=plan[q]||defaults(ctx.section,false,ctx.machineType)[q],node=host.querySelector('[data-quarter-progress="'+q+'"]'),html=quarterProgress(ctx,q,quarter);if(node&&node.outerHTML!==html)node.outerHTML=html;for(const item of trainingItems(quarter.training)){const badge=host.querySelector('[data-training-quarter="'+q+'"] [data-training-topic-status="'+item.index+'"]'),next=topicBadge(ctx,q,item);if(badge&&badge.outerHTML!==next)badge.outerHTML=next;}}
+    const snapshot = examProgressSnapshot(ctx);
+    for(const q of QUARTERS){const quarter=plan[q]||defaults(ctx.section,false,ctx.machineType)[q],node=host.querySelector('[data-quarter-progress="'+q+'"]'),html=quarterProgress(ctx,q,quarter,snapshot);if(node&&node.outerHTML!==html)node.outerHTML=html;for(const item of trainingItems(quarter.training)){const badge=host.querySelector('[data-training-quarter="'+q+'"] [data-training-topic-status="'+item.index+'"]'),next=topicBadge(ctx,q,item);if(badge&&badge.outerHTML!==next)badge.outerHTML=next;}}
   });
   let mountTimer = null;
   const observer = new MutationObserver(() => {
+    const section = document.getElementById('examPlanSection');
+    if (!section && !document.querySelector('#app .page-head')) return;
     if (mountTimer !== null) return;
     mountTimer = setTimeout(() => {
       mountTimer = null;
@@ -834,7 +847,7 @@
     addStyle();
     renamePlanLabels();
     const app = document.querySelector('#app');
-    if (app) observer.observe(app, { childList: true, subtree: true });
+    if (app) observer.observe(app, { childList: true });
     enhance();
   }
   if (document.readyState === 'loading') {
