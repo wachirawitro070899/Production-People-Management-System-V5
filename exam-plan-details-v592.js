@@ -92,13 +92,18 @@
     if (!firebase.apps.length) firebase.initializeApp(window.PPMS_FIREBASE_CONFIG);
     return firebase.database();
   }
-  function context() {
+  function machineTypesForSection(section) {
+    const catalog = window.PPMSSkillCatalog;
+    if (typeof catalog?.machineTypesForSection !== 'function') return [];
+    const types = catalog.machineTypesForSection(section);
+    return Array.isArray(types) ? types : [];
+  }
+  function context(availableTypes) {
     const section = document.querySelector('#examPlanSection')?.value || '';
     const year = Number(document.querySelector('#examPlanYear')?.value || new Date().getFullYear());
     const scope = window.PPMSOrganizationScope?.current() || {division:'Production Division',plant:'โรง 1'};
-    const availableTypes=typeof window.PPMSSkillCatalog?.machineTypesForSection==='function'?window.PPMSSkillCatalog.machineTypesForSection(section):[];
     let machineType=sessionStorage.getItem('ppms_training_machine_type')||'';
-    if(!availableTypes.some(item=>item.id===machineType)){machineType='';sessionStorage.removeItem('ppms_training_machine_type')}
+    if(!(availableTypes??machineTypesForSection(section)).some(item=>item.id===machineType))machineType='';
     return trainingContext({section,year,scope,machineType});
   }
   const planRequests = new Map();
@@ -413,8 +418,9 @@
     const select = document.querySelector('#examPlanSection');
     const title = document.querySelector('#app .page-head h2, #app .page-head h1, #app h2, #app h1');
     if (!select || !title) return;
-    const ctx = context();
-    const signature = ctx.scope.division + ctx.scope.plant + ctx.key + '__' + (isAdmin() ? 'admin' : 'user');
+    const availableTypes = machineTypesForSection(select.value);
+    const ctx = context(availableTypes);
+    const signature = JSON.stringify([ctx.key, isAdmin(), availableTypes.map(item => [item.id, item.label])]);
     const existing = document.querySelector('#examPlanDetailsV592');
     if (existing?.dataset.signature === signature) return;
     if (existing) existing.remove();
@@ -439,7 +445,7 @@
     const render = () => {
       if (!document.body.contains(host)) return;
       host.innerHTML = '<div class="exam-detail-title"><div><h3>แผนการเทรนนิ่ง Q1–Q4</h3><p>' +
-        esc(ctx.section) + ' • ปี ' + esc(ctx.year) + (ctx.machineType?' • '+esc(window.PPMSSkillCatalog?.machineTypesForSection(ctx.section)?.find(item=>item.id===ctx.machineType)?.label||ctx.machineType):' • Section Matrix') + '</p></div><button type="button" class="secondary no-print" data-training-refresh>อัปเดตสถานะ</button></div><label class="no-print">หัวข้อ Matrix<select data-plan-machine-type><option value="">Section Matrix (รวม Section)</option>'+(window.PPMSSkillCatalog?.machineTypesForSection(ctx.section)||[]).map(item=>'<option value="'+esc(item.id)+'" '+(item.id===ctx.machineType?'selected':'')+'>'+esc(item.label)+'</option>').join('')+'</select></label><p class="modal-note">หัวข้อแนะนำสามารถปรับให้ตรงกับงานจริงของ Section · กดชื่อหัวข้อเพื่อดูเนื้อหาและแบบฟอร์มอบรม</p>' +
+        esc(ctx.section) + ' • ปี ' + esc(ctx.year) + (ctx.machineType?' • '+esc(availableTypes.find(item=>item.id===ctx.machineType)?.label||ctx.machineType):' • Section Matrix') + '</p></div><button type="button" class="secondary no-print" data-training-refresh>อัปเดตสถานะ</button></div><label class="no-print">หัวข้อ Matrix<select data-plan-machine-type><option value="">Section Matrix (รวม Section)</option>'+availableTypes.map(item=>'<option value="'+esc(item.id)+'" '+(item.id===ctx.machineType?'selected':'')+'>'+esc(item.label)+'</option>').join('')+'</select></label><p class="modal-note">หัวข้อแนะนำสามารถปรับให้ตรงกับงานจริงของ Section · กดชื่อหัวข้อเพื่อดูเนื้อหาและแบบฟอร์มอบรม</p>' +
         '<p class="modal-note">อบรมเสร็จแล้ว กดบันทึกอบรม / หลักฐาน แล้วเลือกยืนยันอบรมเสร็จ ระบบจะแสดงพร้อมสอบ • แนบรูป ใบลงชื่อ หรือ PDF เพิ่มเติมได้</p><p class="modal-note no-print" data-plan-sync role="status"></p><p class="modal-note no-print" data-evidence-sync role="status"></p><div class="exam-detail-grid">' + QUARTERS.map(q => cardHtml(q, plan[q] || defaults(ctx.section,false,ctx.machineType)[q],ctx)).join('') + '</div>';
       host.querySelectorAll('[data-plan-topic]').forEach(button => { button.onclick = () => openTrainingTopic(ctx, button.dataset.quarter, plan[button.dataset.quarter], Number(button.dataset.planTopic)); });
       host.querySelectorAll('[data-plan-slides]').forEach(button => { button.onclick = () => { const q=button.dataset.quarter,quarter=plan[q],item=trainingItems(quarter.training)[Number(button.dataset.planSlides)];window.PPMSTrainingLessons?.open({ctx,q,quarter,item},button); }; });
@@ -812,9 +818,14 @@
     if(!ctx||!plan)return;
     for(const q of QUARTERS){const quarter=plan[q]||defaults(ctx.section,false,ctx.machineType)[q],node=host.querySelector('[data-quarter-progress="'+q+'"]'),html=quarterProgress(ctx,q,quarter);if(node&&node.outerHTML!==html)node.outerHTML=html;for(const item of trainingItems(quarter.training)){const badge=host.querySelector('[data-training-quarter="'+q+'"] [data-training-topic-status="'+item.index+'"]'),next=topicBadge(ctx,q,item);if(badge&&badge.outerHTML!==next)badge.outerHTML=next;}}
   });
+  let mountTimer = null;
   const observer = new MutationObserver(() => {
-    clearTimeout(window.__examPlanDetailTimer);
-    window.__examPlanDetailTimer = setTimeout(() => { renamePlanLabels(); enhance(); }, 80);
+    if (mountTimer !== null) return;
+    mountTimer = setTimeout(() => {
+      mountTimer = null;
+      renamePlanLabels();
+      enhance();
+    }, 80);
   });
   let booted = false;
   function boot() {
