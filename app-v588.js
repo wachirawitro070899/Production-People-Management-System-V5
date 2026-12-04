@@ -1765,7 +1765,18 @@ function examinationPlanPage(){
  const list=sortSkillMatrixEmployees(organizationScopedEmployees(employees).filter(e=>sectionChartMatches(e,selected)));
  const qRange=q=>{const c=EXAM_PLAN_WINDOWS[q],pad=n=>String(n).padStart(2,'0');return {start:`${year}-${pad(c.month)}-${pad(c.start)}`,end:`${year}-${pad(c.month)}-${pad(c.end)}`}};
  const qs=['Q1','Q2','Q3','Q4'];
- const status=(e,q)=>{const done=examResults.some(r=>String(r.employeeId)===String(e.id)&&String(r.examType||'quarterly')==='quarterly'&&String(r.quarter)===q&&examResultYear(r)===year);return done?'<span class="exam-plan-done">สอบแล้ว</span>':'<span class="exam-plan-pending">รอสอบ</span>'};
+ const displayedIds=new Set(list.map(employee=>String(employee.id)));
+ const completedByQuarter=new Map(qs.map(quarter=>[quarter,new Set()]));
+ for(const result of examResults){
+  const employeeId=String(result.employeeId);
+  const completed=completedByQuarter.get(String(result.quarter));
+  if(completed&&displayedIds.has(employeeId)&&String(result.examType||'quarterly')==='quarterly'&&examResultYear(result)===year){
+   completed.add(employeeId);
+  }
+ }
+ const status=(employee,quarter)=>completedByQuarter.get(quarter).has(String(employee.id))
+  ? '<span class="exam-plan-done">สอบแล้ว</span>'
+  : '<span class="exam-plan-pending">รอสอบ</span>';
  const rows=list.map(e=>`<tr><td><b>${esc(e.id)}</b></td><td>${esc(e.name)}</td><td>${employeePositionLabel(e)}</td>${qs.map(q=>{const r=qRange(q);return `<td><b>${q}</b><small class="exam-plan-range">${esc(r.start)} → ${esc(r.end)}</small>${status(e,q)}</td>`}).join('')}</tr>`).join('');
  return `<section class="panel" id="combinedExaminationPlan" data-combined-exam-plan><h2>แผนการสอบรายบุคคล Q1–Q4</h2><h3>${esc(selected)} · ${list.length} คน</h3><p class="modal-note">พนักงานทุกคนใน Section นี้ต้องสอบ Plan Examination ครบ Q1–Q4 ภายในช่วงวันที่ของแต่ละ Quarter</p><div class="table-wrap"><table class="exam-plan-table"><thead><tr><th>รหัส</th><th>ชื่อ</th><th>ตำแหน่ง</th>${qs.map(q=>{const r=qRange(q);return `<th>${q}<small class="exam-plan-range">${esc(r.start)} → ${esc(r.end)}</small></th>`}).join('')}</tr></thead><tbody>${rows||'<tr><td colspan="7">ไม่มีพนักงานใน Section นี้</td></tr>'}</tbody></table></div></section>`
 }
@@ -2872,11 +2883,14 @@ function renderCore(){
  const map={manpower:()=>window.PPMS_MANPOWER?.page()||head('ผังกำลังคน','กำลังโหลด'),factoryLayout:()=>window.PPMS_FACTORY_LAYOUT?.page()||head('Layout โรงงาน','กำลังโหลดหน้า Layout กรุณารีเฟรช'),attendance:attendancePage,attendanceAdmin:attendanceAdminPage,leaderShift:leaderShiftPage,dashboard,lineOrganization:lineOrganizationPage,section:()=>sectionView(false),sectionChart:()=>sectionView(true),add,search,resignations:()=>window.PPMSResignations.page(),monthReport:()=>window.PPMSMonthReport.page(),trainingPlan:quarterlyTrainingPlanPage,examPlan:quarterlyTrainingPlanPage,training:trainingPage,matrix:()=>matrixPage(false),cards:cardsPage,ngDashboard:ngDashboardPage,exam:examPage,examCheck:examCheckPage,examHistory:examHistoryPage,accounts:accountsPage,export:exportPage};
  try{
   if(isAdmin&&pages.some(([id])=>id===current))sessionStorage.setItem(ADMIN_PAGE_KEY,current);
-  const nextHTML=withAttendanceReadScope(map[current]||dashboard),stableOrganization=['dashboard','sectionChart'].includes(current),app=$('#app');
+  const nextHTML=withAttendanceReadScope(map[current]||dashboard),app=$('#app');
+  const trainingPlanView=['trainingPlan','examPlan'].includes(current);
+  const stableRoot=trainingPlanView?'#combinedExaminationPlan':['dashboard','sectionChart'].includes(current)?'.division-org,.section-org-report':'';
   const organizationKey=JSON.stringify([current,isAdmin,organizationScope(),window.PPMSLanguage?.language,window.PPMSAccess?.canEdit()]);
-  if(stableOrganization&&lastOrganizationRender?.key===organizationKey&&lastOrganizationRender.html===nextHTML&&lastOrganizationRender.root?.isConnected&&app.contains(lastOrganizationRender.root))return;
+  if(stableRoot&&lastOrganizationRender?.key===organizationKey&&lastOrganizationRender.html===nextHTML&&app.contains(lastOrganizationRender.root)
+    &&(!trainingPlanView||app.querySelector('#examPlanDetailsV592 .exam-detail-grid')))return;
   nav();app.innerHTML=nextHTML;
-  lastOrganizationRender=stableOrganization?{key:organizationKey,html:nextHTML,root:app.querySelector('.division-org,.section-org-report')}:null;if(isAdmin&&!document.querySelector('#app [data-organization-division]'))$('#app').insertAdjacentHTML('afterbegin',organizationScopeBar());window.PPMSOrganizationScope.applyTitles();bind();enhanceSelects();updateAuth();renderQRCodes();window.PPMS_FACTORY_LAYOUT?.mount();window.PPMS_MANPOWER?.mount();window.PPMSResignations?.mount();window.PPMSMonthReport?.mount();
+  lastOrganizationRender=stableRoot?{key:organizationKey,html:nextHTML,root:app.querySelector(stableRoot)}:null;if(isAdmin&&!document.querySelector('#app [data-organization-division]'))$('#app').insertAdjacentHTML('afterbegin',organizationScopeBar());window.PPMSOrganizationScope.applyTitles();bind();enhanceSelects();updateAuth();renderQRCodes();window.PPMS_FACTORY_LAYOUT?.mount();window.PPMS_MANPOWER?.mount();window.PPMSResignations?.mount();window.PPMSMonthReport?.mount();
   if(focusState){
    let next=focusState.id?document.getElementById(focusState.id):null;
    if(!next&&focusState.name)next=document.querySelector(`[name="${CSS.escape(focusState.name)}"]`);
