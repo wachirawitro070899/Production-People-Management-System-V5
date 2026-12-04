@@ -47,7 +47,12 @@
  'Drawing Reading':['อ่านแบบ','drawing|clearance|แบบ','อ่าน Drawing Revision Dimension Tolerance และ Clearance ให้ตรงมาตรฐาน ยืนยันก่อนประกอบหรือซ่อม'],
  'Troubleshooting':['วิเคราะห์ขัดข้อง','troubleshooting|breakdown|defect|สาเหตุ','วิเคราะห์อาการและ Defect ที่สัมพันธ์กับแม่พิมพ์ แยกสาเหตุ ทดลองแก้โดยผู้มีหน้าที่และยืนยันผล']
  });
- const skills=(section,machineType='')=>[...(machineType?(window.PPMSSkillCatalog?.forMachineType(machineType)||[]):(window.PPMSSkillCatalog?.forSection(section)||[]))];
+ function skills(section,machineType=''){
+  const catalog=window.PPMSSkillCatalog;
+  const lookup=machineType?catalog?.forMachineType:catalog?.forSection;
+  const topics=typeof lookup==='function'?lookup.call(catalog,machineType||section):null;
+  return Array.isArray(topics)?[...topics]:[];
+ }
  function resolve(section,item,plan,machineType=''){
   const type=machineType||plan?.machineType||'',list=skills(section,type);
   const linked=plan?.skillLinks?.[normalize(item.title)];if(list.includes(linked))return linked;
