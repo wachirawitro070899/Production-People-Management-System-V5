@@ -253,7 +253,7 @@
     if(changes.length){
      const levels={...(typeId?employee.machineSkillLevels?.[typeId]:employee.skillLevels)};
      for(const [id,value] of changes){
-      const key=encoded&&(id.startsWith('__ppmskey__')||/[.#$/[]]/.test(id))?'__ppmskey__'+encodeURIComponent(id).replace(/./g,'%2E'):id;
+      const key=encoded&&(id.startsWith('__ppmskey__')||/[.#$\/\[\]]/.test(id))?'__ppmskey__'+encodeURIComponent(id).replace(/\./g,'%2E'):id;
       if(value)levels[key]=Number(value);else delete levels[key];
      }
      if(typeId)employee.machineSkillLevels={...employee.machineSkillLevels,[typeId]:levels};
