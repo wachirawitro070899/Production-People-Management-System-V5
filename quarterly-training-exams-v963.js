@@ -76,21 +76,21 @@
   if(root.dataset.mounted)return;root.dataset.mounted='1';const input=JSON.parse(root.dataset.context),button=root.querySelector('button'),status=root.querySelector('[role="status"]');
   const run=async()=>{button.disabled=true;status.textContent='กำลังโหลดแผนอบรมล่าสุด...';try{await prepare(input);if(root.isConnected)window.PPMS_RUNTIME?.refreshQuarterlyExamPage?.();}catch(error){if(root.isConnected){status.textContent='โหลดแผนอบรมไม่สำเร็จ: '+error.message;button.disabled=false;}}};button.onclick=run;void run();
  }}
- function noticeRows(ctx){
-  const runtime=window.PPMS_RUNTIME?.monthReportContext?.();if(!runtime?.allowed)return [];
+ function noticeRows(ctx,runtime=window.PPMS_RUNTIME?.monthReportContext?.()){if(!runtime?.allowed)return [];
   const deleted=new Set(runtime.deletedExamKeys||[]);
   return Object.values(notices.get(ctx.key)?.data||{}).flatMap(group=>Object.values(group||{})).filter(r=>r&&r.year===ctx.year&&r.section===ctx.section&&!deleted.has(r.recordKey)).sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt)));
  }
- function seenKey(ctx){const actor=window.PPMS_RUNTIME?.monthReportContext?.().actorId||'admin';return 'ppms_training_exam_seen_v963::'+actor+'::'+ctx.key;}
- function seen(ctx){try{return new Set(JSON.parse(localStorage.getItem(seenKey(ctx))||'[]'));}catch{return new Set();}}
+ function seenKey(ctx,runtime){const actor=runtime?.actorId||'admin';return 'ppms_training_exam_seen_v963::'+actor+'::'+ctx.key;}
+ function seen(ctx,runtime){try{return new Set(JSON.parse(localStorage.getItem(seenKey(ctx,runtime))||'[]'));}catch{return new Set();}}
  function paintNotices(ctx){
   const host=document.getElementById('examPlanDetailsV592');if(!host||host.__trainingContext?.key!==ctx.key)return;
   let slot=host.querySelector('[data-training-exam-notices]');if(!slot){slot=document.createElement('section');slot.setAttribute('data-training-exam-notices','');slot.setAttribute('role','status');slot.setAttribute('aria-live','polite');host.querySelector('.exam-detail-title').after(slot);}
-  const rows=noticeRows(ctx),known=seen(ctx),unread=rows.filter(r=>!known.has(r.resultId));
+  const runtime=window.PPMS_RUNTIME?.monthReportContext?.();
+  const rows=noticeRows(ctx,runtime),known=seen(ctx,runtime),unread=rows.filter(r=>!known.has(r.resultId));
   const signature=hash(JSON.stringify([rows,Array.from(known),notices.get(ctx.key)?.error||'']));if(slot.dataset.signature===signature)return;slot.dataset.signature=signature;
   const error=notices.get(ctx.key)?.error;
   slot.innerHTML='<div style="padding:12px;margin:10px 0;border:1px solid #b9d8cd;border-radius:9px;background:#effbf5;color:#14543c"><b>'+(unread.length?'แจ้งเตือน: มีพนักงานสอบเสร็จแล้ว '+unread.length+' รายการใหม่':'แจ้งเตือนผลสอบประจำไตรมาส')+'</b>'+(rows.length?'<ul>'+rows.slice(0,5).map(r=>'<li>'+esc(r.employeeId)+' · '+esc(r.employeeName||'')+' · '+esc(r.quarter)+' · สอบเสร็จแล้ว · '+esc(r.score)+'% · '+esc(r.forcedExit?'ส่งอัตโนมัติ':r.approvalStatus==='pending'?'รออนุมัติ':Number(r.score)>=80?'ผ่าน':'ไม่ผ่าน')+'</li>').join('')+'</ul>':'<p>ยังไม่มีการแจ้งเตือนผลสอบใหม่</p>')+(unread.length?'<button type="button" data-training-exams-seen>รับทราบผลสอบ</button>':'')+(error?'<p>'+esc(error)+'</p>':'')+'</div>';
-  const button=slot.querySelector('[data-training-exams-seen]');if(button)button.onclick=()=>{try{localStorage.setItem(seenKey(ctx),JSON.stringify([...new Set([...known,...rows.map(r=>r.resultId)])].slice(-2000)));paintNotices(ctx);}catch{button.textContent='ยังบันทึกการรับทราบไม่ได้';}};
+  const button=slot.querySelector('[data-training-exams-seen]');if(button)button.onclick=()=>{try{localStorage.setItem(seenKey(ctx,runtime),JSON.stringify([...new Set([...known,...rows.map(r=>r.resultId)])].slice(-2000)));paintNotices(ctx);}catch{button.textContent='ยังบันทึกการรับทราบไม่ได้';}};
  }
  async function refreshNotices(ctx){
   if(noticeJobs.has(ctx.key))return noticeJobs.get(ctx.key);
@@ -100,7 +100,17 @@
   }).catch(()=>{const old=notices.get(ctx.key)||{data:{}};notices.set(ctx.key,{...old,at:Date.now(),error:'ยังตรวจแจ้งเตือนล่าสุดไม่ได้ กดอัปเดตสถานะเพื่อลองใหม่'});paintNotices(ctx);}).finally(()=>noticeJobs.delete(ctx.key));noticeJobs.set(ctx.key,job);return job;
  }
  function mount(){mountLoading();const host=document.getElementById('examPlanDetailsV592'),ctx=host?.__trainingContext;if(!ctx)return;paintNotices(ctx);if(!notices.has(ctx.key)||Date.now()-(notices.get(ctx.key).at||0)>15000)void refreshNotices(ctx);}
- const observer=new MutationObserver(()=>{clearTimeout(window.__quarterlyTrainingExamMount);window.__quarterlyTrainingExamMount=setTimeout(mount,60);});
+ let mountTimer = null;
+ const observer = new MutationObserver(() => {
+  if (mountTimer !== null) return;
+  const needsLoading = document.querySelector('[data-quarter-exam-loading]:not([data-mounted])');
+  const trainingPlan = document.getElementById('examPlanDetailsV592');
+  if (!needsLoading && (!trainingPlan || trainingPlan.querySelector('[data-training-exam-notices]'))) return;
+  mountTimer = setTimeout(() => {
+   mountTimer = null;
+   mount();
+  }, 60);
+ });
  const init=()=>{const app=document.getElementById('app');if(app)observer.observe(app,{subtree:true,childList:true});mount();};
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
  setInterval(()=>{const host=document.getElementById('examPlanDetailsV592');if(host?.__trainingContext&&navigator.onLine!==false&&document.visibilityState!=='hidden')void refreshNotices(host.__trainingContext);},15000);
