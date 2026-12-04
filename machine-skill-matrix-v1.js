@@ -1,54 +1,258 @@
-/* Machine Type Skill Matrix: independent assignment and scoring from the Section Matrix. */
-(()=>{'use strict';
- const ROOT='ppms';
- const SECTION_SKILLS={
-  'Stamping Section':['Safety','Machine Operation','Die Setup','First Piece Inspection','Quality Check','OEE Record','5S'],
-  'Welding Section':['Safety','Welding Operation','Jig Setup','Parameter Check','Visual Inspection','Poka-Yoke','5S']
- };
- const TYPES={
+/* Editable Section and work type Skill Matrix catalogs. */
+(() => {
+ 'use strict';
+ const builtInTypes={
   stamping_single:{section:'Stamping Section',label:'Stamping — Single Tooling',topics:['Single Tooling Setup','Die Alignment','Material Loading and Positioning','Press Parameter Check','First Piece Inspection','Single Tooling Defect Criteria','Abnormality Response']},
   stamping_progressive:{section:'Stamping Section',label:'Stamping — Progressive Tooling',topics:['Progressive Die Setup','Coil Feed and Pitch Check','Station Sequence Check','Scrap Discharge Check','Die Protection and Interlock Check','First Piece Inspection','Progressive Tooling Defect Criteria','Abnormality Response']},
   welding_co2:{section:'Welding Section',label:'CO₂ Welding',topics:['Wire and Gas Setup','Torch and Nozzle Condition','Welding Parameter Check','Torch Travel and Weld Bead','Weld Appearance and Defect Criteria','Abnormality Response']},
   welding_spot:{section:'Welding Section',label:'Spot Welding',topics:['Electrode Condition and Alignment','Current, Time and Pressure Check','Jig Positioning and Clamping','Weld Sequence Check','Weld Strength Verification','Weld Defect Criteria','Abnormality Response']},
-  welding_projection:{section:'Welding Section',label:'Projection Welding',topics:['Projection Position and Condition','Electrode Alignment','Current, Time and Pressure Check','Workpiece Positioning','Projection Weld Verification','Weld Defect Criteria','Abnormality Response']}
+  welding_projection:{section:'Welding Section',label:'Projection Welding',topics:['Projection Position and Condition','Electrode Alignment','Current, Time and Pressure Check','Workpiece Positioning','Projection Weld Verification','Weld Defect Criteria','Abnormality Response']},
+  sorting_auto_parts:{section:'Sorting Section',label:'Auto Parts',topics:['อ่าน Drawing และ Q-Point งาน Auto Parts','เทียบตัวอย่าง OK / NG ตามเกณฑ์ลูกค้า','ตรวจรอยขีด รอยบุบ ครีบ รอยแตก และสนิม','ตรวจมิติด้วยเกจตาม WI','คัดแยก NG และสอบย้อนกลับ Lot','บรรจุและติดฉลากป้องกันชิ้นงานปะปน']},
+  sorting_electronics:{section:'Sorting Section',label:'Electronics',topics:['การป้องกัน ESD และการจับชิ้นงาน','ตรวจขั้ว ทิศทาง และรหัสชิ้นส่วน','ตรวจขา Connector งอ ขาด หรือเสียหาย','ตรวจรอยบัดกรีและสิ่งปนเปื้อนตามเกณฑ์','ตรวจด้วยกล้องหรือแสงตาม WI','แยกงาน NG และใช้บรรจุภัณฑ์กันไฟฟ้าสถิตตาม WI']}
  };
- const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
- const slug=v=>String(v).toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'')||'topic';
- const decode=v=>{if(Array.isArray(v))return v.map(decode);if(!v||typeof v!=='object')return v;const out={};for(const [k,x]of Object.entries(v)){let key=k;if(key.startsWith('__ppmskey__'))try{key=decodeURIComponent(key.slice(11))}catch{}out[key]=decode(x)}return out};
- const admin=()=>sessionStorage.getItem('ppms_admin')==='1';
- const db=()=>{if(!window.firebase||!window.PPMS_FIREBASE_CONFIG)throw Error('ยังไม่เชื่อมต่อ Firebase');if(!firebase.apps.length)firebase.initializeApp(window.PPMS_FIREBASE_CONFIG);return firebase.database()};
- async function read(){const root=decode((await db().ref(ROOT).once('value')).val())||{};return{employees:Array.isArray(root.employees)?root.employees:Object.values(root.employees||{}),topics:root.machineSkillMatrixTopics||{}}}
- async function updateRoot(mutator){const ref=db().ref(ROOT);const result=await ref.transaction(raw=>{const root=decode(raw)||{};mutator(root);return root});if(!result.committed)throw Error('บันทึกไม่สำเร็จ กรุณาลองใหม่');return decode(result.snapshot.val())}
- function matrixButton(){
-  if(!admin()||document.getElementById('machineSkillMatrixOpen'))return;
-  const filter=document.querySelector('.matrix-filter');if(!filter)return;
-  const button=document.createElement('button');button.id='machineSkillMatrixOpen';button.type='button';button.className='secondary';button.textContent='Skill Matrix แยกตามประเภทเครื่อง';
-  button.addEventListener('click',open);filter.append(button);
+
+ const catalogPath = 'ppms/skillMatrixCatalogV2';
+ const cacheKey = 'ppms_skill_matrix_catalog_v2';
+ const legacyCacheKey = 'ppms_machine_skill_topics_cache';
+ const api = window.PPMSSkillCatalog ||= {};
+ const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const readCache = key => { try { return JSON.parse(localStorage.getItem(key) || '{}') || {}; } catch { return {}; } };
+ let config = readCache(cacheKey);
+ let legacyTopics = readCache(legacyCacheKey);
+ const sectionName = section => window.PPMSOrganizationScope?.combinedSection(section) || section;
+ const sectionKey = section => encodeURIComponent(sectionName(section)).replace(/\./g,'%2E');
+ const uuid = prefix => prefix + crypto.randomUUID().replace(/-/g,'');
+ const db = () => {
+  if (!window.firebase || !window.PPMS_FIREBASE_CONFIG) throw Error('ยังไม่เชื่อมต่อ Firebase');
+  if (!firebase.apps.length) firebase.initializeApp(window.PPMS_FIREBASE_CONFIG);
+  return firebase.database();
+ };
+ const runtime = () => window.PPMS_RUNTIME;
+ const isEditor = () => sessionStorage.getItem('ppms_admin') === '1' && window.PPMSAccess?.permission?.() === 'edit';
+ function acceptConfig(value) {
+  const next = value || {};
+  const sectionChanged = JSON.stringify(next.sections || {}) !== JSON.stringify(config.sections || {});
+  config = next;
+  try { localStorage.setItem(cacheKey, JSON.stringify(config)); } catch {}
+  if (sectionChanged) runtime()?.refreshSkillMatrix?.();
  }
- function style(){if(document.getElementById('machineSkillMatrixStyle'))return;const s=document.createElement('style');s.id='machineSkillMatrixStyle';s.textContent='.msm-overlay{position:fixed;inset:0;z-index:10000;background:#0f172a99;display:grid;place-items:center;padding:18px}.msm-panel{background:#fff;width:min(1180px,98vw);max-height:94vh;overflow:auto;border-radius:16px;padding:20px;box-shadow:0 18px 60px #0f172a55}.msm-head{display:flex;justify-content:space-between;align-items:center;gap:12px}.msm-controls{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin:16px 0}.msm-controls label{display:grid;gap:5px}.msm-controls select,.msm-panel textarea,.msm-panel input{padding:8px;border:1px solid #cbd5e1;border-radius:8px}.msm-list{overflow:auto}.msm-table{border-collapse:collapse;width:100%;font-size:13px}.msm-table th,.msm-table td{padding:8px;border:1px solid #dbe3ee;text-align:left;white-space:nowrap}.msm-table th{background:#eff6ff}.msm-table select{padding:5px}.msm-topics{width:100%;min-height:95px}.msm-note{color:#475569;font-size:13px}.msm-actions{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.msm-ok{color:#166534}.msm-error{color:#b91c1c}';document.head.append(s)}
- async function open(){
-  if(!admin())return alert('ต้องเข้าสู่ระบบ Admin ก่อน');
-  style();if(document.getElementById('machineSkillMatrixOverlay'))return;
-  const overlay=document.createElement('div');overlay.id='machineSkillMatrixOverlay';overlay.className='msm-overlay';document.body.append(overlay);
-  let state;try{state=await read();localStorage.setItem('ppms_machine_skill_topics_cache',JSON.stringify(state.topics||{}))}catch(err){overlay.remove();return alert(err.message)}
-  const typeKeys=Object.keys(TYPES);let selected=typeKeys[0],query='';
-  const render=()=>{
-   const type=TYPES[selected],saved=state.topics[selected],topics=(Array.isArray(saved)?saved:type.topics).map(String).filter(Boolean),people=state.employees.filter(e=>e&&e.id!=null&&e.section===type.section&&(!query||[e.id,e.name,e.thaiName].join(' ').toLowerCase().includes(query.toLowerCase()))).sort((a,b)=>String(a.id).localeCompare(String(b.id),undefined,{numeric:true}));
-   overlay.innerHTML='<section class="msm-panel" role="dialog" aria-modal="true"><div class="msm-head"><div><h2>Skill Matrix แยกตามประเภทเครื่อง</h2><p class="msm-note">ข้อมูลระดับเครื่องจักรบันทึกแยกจาก Section Matrix</p></div><button type="button" data-msm-close>ปิด</button></div><div class="msm-controls"><label>ประเภทงาน<select data-msm-type>'+typeKeys.map(k=>'<option value="'+k+'" '+(k===selected?'selected':'')+'>'+esc(TYPES[k].label)+'</option>').join('')+'</select></label><label>ค้นหาพนักงาน<input data-msm-search value="'+esc(query)+'" placeholder="รหัสหรือชื่อ"></label></div><h3>หัวข้อ Skill Matrix · '+esc(type.label)+'</h3><p class="msm-note">หนึ่งบรรทัดต่อหนึ่งหัวข้อ · แก้รายการนี้แล้วกดบันทึกหัวข้อ โดยไม่เปลี่ยน Section Matrix</p><textarea class="msm-topics" data-msm-topics>'+esc(topics.join('\n'))+'</textarea><div class="msm-actions"><button type="button" data-msm-save-topics>บันทึกหัวข้อ</button><button type="button" data-msm-save-assignments class="secondary">บันทึกการกำหนดประเภทให้พนักงาน</button></div><div data-msm-status class="msm-note"></div><div class="msm-list"><table class="msm-table"><thead><tr><th>เข้าร่วม Matrix</th><th>รหัส</th><th>ชื่อ</th>'+topics.map(x=>'<th>'+esc(x)+'</th>').join('')+'<th>บันทึกระดับ</th></tr></thead><tbody>'+people.map(e=>{const assigned=(e.skillMachineTypes||[]).includes(selected),levels=e.machineSkillLevels?.[selected]||{};return '<tr data-msm-employee="'+esc(e.id)+'"><td><input type="checkbox" data-msm-assigned '+(assigned?'checked':'')+'></td><td>'+esc(e.id)+'</td><td>'+esc(e.thaiName||e.name||'')+'</td>'+topics.map(t=>'<td><select data-msm-level="'+esc(slug(t))+'"><option value="">-</option>'+[1,2,3,4].map(n=>'<option value="'+n+'" '+(Number(levels[slug(t)])===n?'selected':'')+'>'+n+'</option>').join('')+'</select></td>').join('')+'<td><button type="button" data-msm-save-levels>บันทึก</button></td></tr>'}).join('')+'</tbody></table></div><p class="msm-note">ระดับว่าง = ยังไม่ประเมิน · ระดับ 1–4 เก็บใน Machine Type Matrix แยกจากคะแนน Section</p></section>';
-   overlay.querySelector('[data-msm-close]').onclick=()=>overlay.remove();
-   overlay.querySelector('[data-msm-type]').onchange=e=>{selected=e.target.value;render()};
-   overlay.querySelector('[data-msm-search]').oninput=e=>{query=e.target.value;const start=e.target.selectionStart;render();const box=overlay.querySelector('[data-msm-search]');box.focus();box.setSelectionRange(start,start)};
-   overlay.querySelector('[data-msm-save-topics]').onclick=async()=>{try{const next=overlay.querySelector('[data-msm-topics]').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);if(!next.length)throw Error('ต้องมีอย่างน้อยหนึ่งหัวข้อ');await updateRoot(root=>{root.machineSkillMatrixTopics={...(root.machineSkillMatrixTopics||{}),[selected]:next}});state.topics[selected]=next;try{const cache=JSON.parse(localStorage.getItem('ppms_machine_skill_topics_cache')||'{}');cache[selected]=next;localStorage.setItem('ppms_machine_skill_topics_cache',JSON.stringify(cache))}catch{}render();overlay.querySelector('[data-msm-status]').textContent='บันทึกหัวข้อแล้ว'}catch(err){alert(err.message)}};
-   overlay.querySelector('[data-msm-save-assignments]').onclick=async()=>{try{const assignments=[...overlay.querySelectorAll('[data-msm-employee]')].map(row=>({id:row.dataset.msmEmployee,checked:row.querySelector('[data-msm-assigned]').checked}));await updateRoot(root=>{const list=Array.isArray(root.employees)?root.employees:Object.values(root.employees||{});for(const item of assignments){const e=list.find(x=>String(x.id)===String(item.id));if(!e)continue;const types=new Set(e.skillMachineTypes||[]);item.checked?types.add(selected):types.delete(selected);e.skillMachineTypes=[...types]}root.employees=list});state=await read();render();overlay.querySelector('[data-msm-status]').textContent='บันทึกการกำหนดประเภทแล้ว'}catch(err){alert(err.message)}};
-   overlay.querySelectorAll('[data-msm-save-levels]').forEach(button=>button.onclick=async()=>{const row=button.closest('[data-msm-employee]'),id=row.dataset.msmEmployee,values={};row.querySelectorAll('[data-msm-level]').forEach(s=>{if(s.value)values[s.dataset.msmLevel]=Number(s.value)});try{await updateRoot(root=>{const list=Array.isArray(root.employees)?root.employees:Object.values(root.employees||{}),e=list.find(x=>String(x.id)===String(id));if(!e)throw Error('ไม่พบพนักงาน');e.machineSkillLevels={...(e.machineSkillLevels||{}),[selected]:{...(e.machineSkillLevels?.[selected]||{}),...values}};root.employees=list});state=await read();render();overlay.querySelector('[data-msm-status]').textContent='บันทึกระดับ Machine Matrix แล้ว'}catch(err){alert(err.message)}});
-  };
-  render();
+ function topicRows(rows) {
+  return Array.isArray(rows) ? rows.filter(row => row && typeof row.id === 'string' && typeof row.label === 'string') : [];
  }
- window.PPMSSkillCatalog=window.PPMSSkillCatalog||{};
- window.PPMSSkillCatalog.machineTypesForSection=section=>Object.entries(TYPES).filter(([,v])=>v.section===section).map(([id,v])=>({id,label:v.label}));
- window.PPMSSkillCatalog.forMachineType=id=>{const t=TYPES[id];return t?[...new Set(stateTopics()[id]||t.topics)]:[]};
- window.PPMSSkillCatalog.forSection=section=>SECTION_SKILLS[section]||[];
- function stateTopics(){try{return JSON.parse(localStorage.getItem('ppms_machine_skill_topics_cache')||'{}')}catch{return{}}}
- const observer=new MutationObserver(()=>{if(document.querySelector('.matrix-filter'))matrixButton()});
- document.addEventListener('DOMContentLoaded',()=>{matrixButton();observer.observe(document.getElementById('app')||document.body,{childList:true,subtree:true})});
+ function configuredSection(section) {
+  const rows = topicRows(config.sections?.[sectionKey(section)]);
+  return rows.length ? rows : null;
+ }
+ function typesFor(section) {
+  const name = sectionName(section);
+  return Object.entries({...builtInTypes, ...config.types}).filter(([, type]) => type && sectionName(type.section) === name);
+ }
+ function typeTopics(id) {
+  const saved = topicRows(config.types?.[id]?.topics);
+  if (saved.length) return saved;
+  const type = builtInTypes[id];
+  if (!type) return [];
+  const legacy = legacyTopics[id] || readCache(legacyCacheKey)[id];
+  const labels = Array.isArray(legacy) && legacy.length ? legacy : type.topics;
+  const used = new Set();
+  return labels.map((label,index) => {
+   let key = String(label).toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'');
+   if (!key || used.has(key)) key = 'original_' + index;
+   used.add(key);
+   return {id:key,label:String(label)};
+  });
+ }
+ api.sectionTopics = configuredSection;
+ api.sectionLabel = (section,id) => configuredSection(section)?.find(topic => topic.id === id)?.label;
+ api.machineTypesForSection = section => typesFor(section).map(([id,type]) => ({id,label:type.label}));
+ api.forMachineType = id => typeTopics(id).map(topic => topic.label);
+ function updateCatalog(path,value) {
+  if (!isEditor()) throw Error('บัญชีนี้ไม่มีสิทธิ์แก้ไข Skill Matrix');
+  window.PPMSAccess?.assertWrite();
+  return db().ref(catalogPath+'/'+path).set(value);
+ }
+ async function updateEmployees(edits, section) {
+  if (!isEditor()) throw Error('บัญชีนี้ไม่มีสิทธิ์บันทึกผลประเมิน');
+  window.PPMSAccess?.assertWrite();
+  const ref = db().ref('ppms/employees');
+  await ref.once('value');
+  const result = await ref.transaction(raw => {
+   if (!raw || typeof raw !== 'object') return;
+   const entries = Object.values(raw).filter(employee => employee && typeof employee === 'object');
+   const people = new Map(entries.map(employee => [String(employee.id),employee]));
+   const targets = [...edits].map(([id,change]) => [people.get(id), change]);
+   if (targets.some(([employee]) => !employee || sectionName(employee.section) !== sectionName(section))) return;
+   for (const [employee,change] of targets) change(employee);
+   return raw;
+  });
+  if (!result.committed) throw Error('รายชื่อหรือแผนกเปลี่ยน กรุณาเปิดตารางใหม่');
+ }
+ function mount() {
+  const filter = document.querySelector('.matrix-filter');
+  if (!filter || !isEditor() || filter.querySelector('[data-skill-catalog-actions]')) return;
+  const actions = document.createElement('div');
+  actions.dataset.skillCatalogActions = '';
+  actions.className = 'actions';
+  for (const [mode,label] of [['section','แก้ไขหัวข้อ Skill Matrix แผนก'],['type','Skill Matrix แยกตามประเภทงาน']]) {
+   const button = document.createElement('button');
+   button.type = 'button';
+   button.className = 'secondary';
+   button.textContent = label;
+   button.onclick = () => void open(mode);
+   actions.append(button);
+  }
+  filter.append(actions);
+ }
+ function topicMarkup(topic) {
+  return '<div class="msm-topic" data-topic-id="'+esc(topic.id)+'"><input aria-label="ชื่อหัวข้อทักษะ" maxlength="140" value="'+esc(topic.label)+'"><button class="secondary" type="button" data-remove-topic>เอาหัวข้อออก</button></div>';
+ }
+ function takeTopics(dialog) {
+  const topics = [...dialog.querySelectorAll('[data-topic-id]')].map(row => ({
+   id:row.dataset.topicId, label:row.querySelector('input').value.trim()
+  }));
+  if (!topics.length || topics.some(topic => !topic.label)) throw Error('กรุณากรอกชื่อหัวข้อให้ครบอย่างน้อย 1 หัวข้อ');
+  if (new Set(topics.map(topic => topic.label.normalize('NFKC').toLowerCase())).size !== topics.length) throw Error('ชื่อหัวข้อต้องไม่ซ้ำกัน');
+  return topics;
+ }
+ async function open(mode) {
+  const context = runtime()?.skillMatrixContext?.();
+  if (!context?.editable || !context.section || document.getElementById('machineSkillMatrixOverlay')) return;
+  const section = sectionName(context.section);
+  let people = context.people;
+  const dialog = document.createElement('dialog');
+  dialog.id = 'machineSkillMatrixOverlay';
+  dialog.setAttribute('data-i18n-ignore','');
+  dialog.setAttribute('aria-label', mode==='section'?'แก้ไขหัวข้อ Skill Matrix แผนก':'Skill Matrix แยกตามประเภทงาน');
+  dialog.style.cssText='width:min(1180px,96vw);max-width:96vw;max-height:92vh;padding:18px;border:1px solid #cad7e5;border-radius:12px;background:#fff;color:#152536';
+  dialog.innerHTML='<style>.msm-top,.msm-actions,.msm-topic{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.msm-top{justify-content:space-between}.msm-topic{margin:6px 0}.msm-topic input{flex:1;min-width:180px}.msm-list{max-height:48vh;overflow:auto}.msm-list th,.msm-list td{padding:6px;white-space:nowrap}.msm-list thead th{position:sticky;top:0;background:#edf4fb}.msm-list tr[hidden]{display:none}</style><div class="msm-top"><h2>'+esc(dialog.getAttribute('aria-label'))+'</h2><button type="button" class="secondary" data-close>ปิด</button></div><p>'+esc([section,context.sortingGroup].filter(Boolean).join(' · '))+'</p><p data-status role="status">กำลังโหลดหัวข้อ Skill Matrix…</p><div data-editor></div>';
+  document.body.append(dialog);
+  dialog.querySelector('[data-close]').onclick = () => dialog.close();
+  dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+  dialog.showModal();
+  const status = dialog.querySelector('[data-status]');
+  const editor = dialog.querySelector('[data-editor]');
+  let selected = '';
+  let busy = false;
+  function render(message='') {
+   if (!dialog.open) return;
+   status.textContent = message;
+   const types = typesFor(section);
+   if (mode==='type' && !types.some(([id]) => id===selected)) selected=types[0]?.[0] || '';
+   const type = types.find(([id]) => id===selected)?.[1];
+   const topics = mode==='section' ? configuredSection(section) || context.defaultSkills.map(id=>({id,label:id})) : typeTopics(selected);
+   const typePicker = mode==='type' ? '<div class="msm-actions"><label>ประเภทงาน <select data-type '+(!types.length?'disabled':'')+'>'+types.map(([id,item])=>'<option value="'+esc(id)+'" '+(id===selected?'selected':'')+'>'+esc(item.label)+'</option>').join('')+'</select></label><form class="msm-actions" data-add-type><label>ชื่อประเภทงานใหม่ <input name="label" required maxlength="80" placeholder="เช่น ประเภทเครื่องหรือกลุ่มสินค้า"></label><button type="submit">เพิ่มประเภทงาน</button></form></div>' : '';
+   const topicEditor = mode==='section'||type ? '<h3>หัวข้อทักษะ'+(type?' · '+esc(type.label):'รวมแผนก')+'</h3><div data-topics>'+topics.map(topicMarkup).join('')+'</div><div class="msm-actions"><button type="button" class="secondary" data-add-topic>เพิ่มหัวข้อ</button><button type="button" data-save-topics>บันทึกหัวข้อ</button></div>' : '<p>เพิ่มประเภทงานเพื่อกำหนดหัวข้อและประเมินทักษะ</p>';
+   editor.innerHTML = typePicker+topicEditor+(type?peopleMarkup(people,topics,selected):'');
+   const picker = editor.querySelector('[data-type]');
+   if (picker) picker.onchange=()=>{selected=picker.value;render();};
+   const addType = editor.querySelector('[data-add-type]');
+   if (addType) addType.onsubmit=event=>{
+    event.preventDefault();
+    const label=addType.elements.label.value.trim();
+    if(!label || types.some(([,item])=>item.label.toLowerCase()===label.toLowerCase())){status.textContent='กรุณาระบุชื่อประเภทงานที่ยังไม่มี';return;}
+    const id=uuid('type_');
+    const fresh={section,label,topics:context.defaultSkills.map(skill=>({id:uuid('topic_'),label:api.sectionLabel(section,skill)||skill}))};
+    void run(async()=>{
+     await updateCatalog('types/'+id,fresh);
+     config={...config,types:{...config.types,[id]:fresh}};
+     selected=id;
+     render('เพิ่มประเภทงานแล้ว แก้หัวข้อให้ตรงกับงานจริงได้');
+    });
+   };
+   editor.querySelector('[data-topics]')?.addEventListener('click',event=>event.target.closest('[data-remove-topic]')?.closest('[data-topic-id]')?.remove());
+   const addTopic = editor.querySelector('[data-add-topic]');
+   if (addTopic) addTopic.onclick=()=>{
+    const rows=editor.querySelector('[data-topics]');
+    if(rows.children.length>=40){status.textContent='เพิ่มได้สูงสุด 40 หัวข้อต่อตาราง';return;}
+    rows.insertAdjacentHTML('beforeend',topicMarkup({id:uuid('topic_'),label:''}));
+    rows.lastElementChild.querySelector('input').focus();
+   };
+   const saveTopics = editor.querySelector('[data-save-topics]');
+   if (saveTopics) saveTopics.onclick=()=>void run(async()=>{
+    const next=takeTopics(dialog);
+    if(mode==='section'){
+     const key=sectionKey(section);
+     await updateCatalog('sections/'+key,next);
+     acceptConfig({...config,sections:{...config.sections,[key]:next}});
+    }else{
+     const updated={section,label:type.label,topics:next};
+     await updateCatalog('types/'+selected,updated);
+     config={...config,types:{...config.types,[selected]:updated}};
+    }
+    render('บันทึกหัวข้อแล้ว');
+   });
+   const search = editor.querySelector('[data-search]');
+   if (search) search.oninput=()=>{
+    const query=search.value.trim().toLowerCase();
+    editor.querySelectorAll('[data-employee]').forEach(row=>{row.hidden=!row.dataset.searchValue.includes(query);});
+   };
+   const savePeople = editor.querySelector('[data-save-people]');
+   if (savePeople) savePeople.onclick=()=>void run(async()=>{
+    const edits=readEmployeeEdits(editor,selected);
+    if(!edits.size){status.textContent='ยังไม่มีรายการเปลี่ยนแปลง';return;}
+    await updateEmployees(edits,section);
+    people=people.map(person=>{const apply=edits.get(String(person.id));if(!apply)return person;const next={...person};apply(next);return next;});
+    render('บันทึกการกำหนดประเภทงานและระดับทักษะแล้ว');
+   });
+  }
+  async function run(action) {
+   if (busy) return;
+   busy=true;
+   editor.inert=true;
+   status.textContent='กำลังบันทึก…';
+   try {await action();}
+   catch(error){status.textContent=error.message||'บันทึกไม่สำเร็จ';}
+   finally{busy=false;editor.inert=false;}
+  }
+  try {
+   const [fresh, legacy]=await Promise.all([
+    db().ref(catalogPath).once('value'),
+    db().ref('ppms/machineSkillMatrixTopics').once('value').catch(()=>null)
+   ]);
+   if(legacy)legacyTopics=legacy.val()||{};
+   acceptConfig(fresh.val());
+   render();
+  } catch(error) { status.textContent='โหลดหัวข้อไม่สำเร็จ · '+error.message; }
+ }
+ function peopleMarkup(people, topics, typeId) {
+  const rows=people.map(employee=>{
+   const assigned=Array.isArray(employee.skillMachineTypes)&&employee.skillMachineTypes.includes(typeId);
+   const levels=employee.machineSkillLevels?.[typeId]||{};
+   return '<tr data-employee="'+esc(employee.id)+'" data-search-value="'+esc([employee.id,employee.thaiName,employee.name].join(' ').toLowerCase())+'"><td><input type="checkbox" aria-label="เข้าร่วมประเภทงาน '+esc(employee.id)+'" data-assigned="'+(assigned?'1':'0')+'" '+(assigned?'checked':'')+'></td><td>'+esc(employee.id)+'</td><td>'+esc(employee.thaiName||employee.name)+'</td>'+topics.map(({id,label})=>{
+    const current=[1,2,3,4].includes(Number(levels[id]))?String(levels[id]):'';
+    return '<td><select aria-label="'+esc(label+' '+employee.id)+'" data-level="'+esc(id)+'" data-previous="'+current+'">'+['',1,2,3,4].map(value=>'<option value="'+value+'" '+(String(value)===current?'selected':'')+'>'+(value||'–')+'</option>').join('')+'</select></td>';
+   }).join('')+'</tr>';
+  }).join('');
+  return '<h3>ประเมินทักษะตามประเภทงาน</h3><div class="msm-actions"><label>ค้นหาพนักงาน <input type="search" data-search></label><button type="button" data-save-people>บันทึกพนักงานและระดับ</button></div><p>ระดับ 1–4 · ช่องว่างคือยังไม่ประเมิน</p><div class="msm-list"><table><thead><tr><th>เข้าร่วม</th><th>รหัส</th><th>ชื่อ</th>'+topics.map(topic=>'<th>'+esc(topic.label)+'</th>').join('')+'</tr></thead><tbody>'+rows+'</tbody></table></div>'+(people.length?'':'<p>ไม่มีพนักงานตามตัวกรองที่เลือก</p>');
+ }
+ function readEmployeeEdits(editor,typeId) {
+  const edits = new Map();
+  for(const row of editor.querySelectorAll('[data-employee]')){
+   const checkbox=row.querySelector('[data-assigned]');
+   const assigned=checkbox.checked;
+   const changedAssignment=assigned!==(checkbox.dataset.assigned==='1');
+   const changes=[...row.querySelectorAll('[data-level]')].filter(field=>field.value!==field.dataset.previous).map(field=>[field.dataset.level,field.value]);
+   if(!changedAssignment&&!changes.length)continue;
+   edits.set(row.dataset.employee,employee=>{
+    if(changedAssignment){
+     const assignments=new Set(Array.isArray(employee.skillMachineTypes)?employee.skillMachineTypes:[]);
+     if(assigned)assignments.add(typeId);else assignments.delete(typeId);
+     employee.skillMachineTypes=[...assignments];
+    }
+    if(changes.length){
+     const levels={...employee.machineSkillLevels?.[typeId]};
+     for(const [id,value] of changes){if(value)levels[id]=Number(value);else delete levels[id];}
+     employee.machineSkillLevels={...employee.machineSkillLevels,[typeId]:levels};
+    }
+   });
+  }
+  return edits;
+ }
+ function boot() {
+  const app=document.getElementById('app');
+  if(app)new MutationObserver(mount).observe(app,{childList:true});
+  mount();
+  try { db().ref(catalogPath).on('value',snap=>acceptConfig(snap.val()),()=>{}); } catch {}
+ }
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot,{once:true});else boot();
 })();
