@@ -382,7 +382,7 @@
     rememberRecord(ctx,q,topicIndex,record);
   }
   const EVIDENCE_LIMITS={count:20,file:5*1024*1024,total:50*1024*1024};
-  const EVIDENCE_KINDS={other:'หลักฐานอื่นๆ',atmosphere:'บรรยากาศการอบรม',attendance:'ใบลงชื่อ / ใบเทรนนิ่ง',assessment:'ผลการประเมิน'};
+  const EVIDENCE_KINDS={other:'เอกสารเพิ่มเติม',atmosphere:'ภาพบรรยากาศการอบรม',attendance:'ใบลงชื่อ / Training Record',assessment:'ผลการประเมิน'};
   const evidenceSize=bytes=>bytes<1024*1024?Math.max(1,Math.ceil(bytes/1024))+' KB':(bytes/1024/1024).toFixed(2)+' MB';
   function validateEvidence(files){
     if(files.length>EVIDENCE_LIMITS.count)throw Error('แนบหลักฐานได้สูงสุด 20 ไฟล์ต่อหัวข้อ');
@@ -696,7 +696,7 @@
       '<label class="full">Training implementation effect / ผลการอบรม<textarea name="effect" rows="4" placeholder="สรุปผล ความเข้าใจ ผล OJT หรือสิ่งที่ต้องติดตาม" required>' + esc(current.effect || '') + '</textarea></label>' +
       '<fieldset class="full"><legend>Planned training?</legend><label><input type="radio" name="planned" value="yes" ' + (current.planned !== 'no' ? 'checked' : '') + '> Yes</label><label><input type="radio" name="planned" value="no" ' + (current.planned === 'no' ? 'checked' : '') + '> No, but recorded</label></fieldset>' +
       '<label class="full training-completion-confirmation"><span><input type="checkbox" name="trainingCompleted" '+(current.trainingCompleted === true?'checked':'')+'> ยืนยันอบรมเสร็จเรียบร้อยแล้ว / พร้อมสอบ</span><small>เลือกเมื่ออบรมจริงเสร็จแล้ว สามารถแนบหลักฐานเพิ่มเติมภายหลังได้</small></label>' +
-      '<div class="full evidence-upload"><label>แนบหลักฐานการอบรม<input type="file" name="evidence" accept="image/jpeg,image/png,image/webp,application/pdf" multiple><small>รูปบรรยากาศอบรม ใบเทรนนิ่ง ใบลงชื่อ หรือผลประเมิน • สูงสุด 20 ไฟล์ • ไม่เกิน 5 MB/ไฟล์ • ขนาดรวมไม่เกิน 50 MB</small></label><div data-training-evidence-queue></div></div></div>' +
+      '<div class="full evidence-upload"><label>แนบหลักฐานหลังการอบรม<input type="file" name="evidence" accept="image/jpeg,image/png,image/webp,application/pdf" multiple><small>แนบ Training Record / ใบลงชื่อ ภาพบรรยากาศ ผลประเมิน และเอกสารเพิ่มเติม (แยกประเภทหลักฐานได้เมื่อเลือกไฟล์) • สูงสุด 20 ไฟล์ • ไม่เกิน 5 MB/ไฟล์ • ขนาดรวมไม่เกิน 50 MB</small></label><div data-training-evidence-queue></div></div></div>' +
       (evidence.length ? '<div class="existing-evidence"><h3>หลักฐานที่บันทึกแล้ว</h3>' + evidence.map((file,i) => '<label><input type="checkbox" name="removeEvidence" value="' + i + '"> ลบ ' + esc(file.name) + '</label>').join('') + evidenceHtml(evidence) + '</div>' : '') +
       '<p class="modal-note">ยืนยันอบรมเสร็จแล้วบันทึกสำเร็จ จะแสดง “อบรมเรียบร้อยแล้ว • พร้อมสอบ” หากยังสอบไม่ครบ • ผลสอบจะอัปเดตจากการสอบจริง</p><label><input type="checkbox" name="printAfterSave"> เปิดแบบฟอร์มพิมพ์หลังบันทึก</label><p data-training-save-status role="status"></p><div class="actions"><button type="submit">บันทึกหลักฐาน / ผลอบรม</button><button type="button" class="secondary" data-close>ยกเลิก</button></div></form>';
     const selectedEvidence=evidenceSelection(overlay,evidence);let savingRecord=false;

@@ -7,7 +7,7 @@
  const hash=value=>{let h=2166136261;for(const c of String(value)){h^=c.charCodeAt(0);h=Math.imul(h,16777619)}return(h>>>0).toString(16);};
  const normalize=v=>String(v||'').normalize('NFKC').toLowerCase().replace(/[^a-z0-9ก-๙]+/g,' ').trim();
  const quarterOf=input=>/^Q[1-4]$/.test(input.quarter)?input.quarter:(input.trainingQuarter||'Q'+Math.ceil(Number(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Bangkok',month:'numeric'}).format(new Date()))/3));
- const key=input=>{const ctx=trainingContext(input);return ctx.key+'__'+quarterOf(input);};
+ const key=input=>{const ctx=trainingContext(input);return ctx.key+'__'+quarterOf(input)+(input.trainingTopicIndex==null?'':'__topic_'+Number(input.trainingTopicIndex));};
  const revision=plan=>hash(JSON.stringify([plan.training||'',plan.exam||'',plan.method||'',plan.criteria||'']));
  const tags=[
   ['safety',/safety|ppe|ความปลอดภัย|ฉุกเฉิน|emergency|loto/i],['5s',/5s|5ส|สะสาง|สะดวก|สะอาด/i],
@@ -28,7 +28,7 @@
   // Use bank questions only when their saved skill belongs to this training topic.
   return [...wanted].some(tag=>candidate.has(tag))?10:0;
  }
- function snapshot(input){const state=plans.get(key(input));return state?JSON.parse(JSON.stringify(state.snapshot)):null;}
+ function snapshot(input){const state=plans.get(key(input));if(!state)return null;const snap=JSON.parse(JSON.stringify(state.snapshot));if(input.trainingTopicIndex!=null)snap.topics=snap.topics.filter(topic=>Number(topic.index)===Number(input.trainingTopicIndex));return snap;}
  async function prepare(input){
   const k=key(input);if(plans.has(k)&&Date.now()-plans.get(k).at<60000)return plans.get(k);if(jobs.has(k))return jobs.get(k);
   const ctx=trainingContext(input);
@@ -63,7 +63,8 @@
   const state=plans.get(key(input));if(!state)throw Error('ยังโหลดแผนอบรมไม่สำเร็จ');
   const targets=input.examType==='upskill'?input.targetSkills||[]:[];
   const focused=targets.length?state.topics.filter(t=>targets.includes(t.skillKey)):[];
-  const topics=focused.length||(!state.ctx.machineType&&targets.length)?focused:state.topics;
+  const topicScoped=input.trainingTopicIndex!=null?state.topics.filter(topic=>Number(topic.index)===Number(input.trainingTopicIndex)):null;
+  const topics=topicScoped||((focused.length||(!state.ctx.machineType&&targets.length))?focused:state.topics);
   if(!topics.length)throw Error('ไม่มีหัวข้ออบรมที่ตรงกับสกิลเป้าหมาย กรุณาเพิ่มหัวข้อในแผนอบรมก่อนสอบ');
   const rev=state.snapshot.revision,count=Number(input.count)||20,used=new Set();
   const candidates=[...(bank||[]),...pool].filter(q=>q&&q.text&&Array.isArray(q.options)&&q.options.length===4&&Number.isInteger(Number(q.correct))&&Number(q.correct)>=0&&Number(q.correct)<4);
