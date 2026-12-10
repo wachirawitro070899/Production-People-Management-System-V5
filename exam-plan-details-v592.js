@@ -214,6 +214,29 @@
     QUARTERS.forEach(q => { plan[q] = {...next[q],_saved:true}; });
     try { localWrite(ctx.key,plan); } catch (_) {}
   }
+  async function downloadAnnualPlan(ctx, plan) {
+    if (!window.html2canvas || !window.jspdf?.jsPDF) throw new Error('ระบบสร้าง PDF ยังโหลดไม่ครบ กรุณารีเฟรชหน้าเว็บแล้วลองใหม่');
+    const quarters = QUARTERS.map(q => {
+      const data=plan[q]||defaults(ctx.section,false,ctx.machineType)[q];
+      return '<article class="annual-quarter"><h2>'+q+' · '+esc(({Q1:'มกราคม–มีนาคม',Q2:'เมษายน–มิถุนายน',Q3:'กรกฎาคม–กันยายน',Q4:'ตุลาคม–ธันวาคม'})[q])+'</h2><p><b>กำหนดอบรม:</b> '+esc(data.plannedDate||'ยังไม่กำหนด')+'　 <b>ผู้สอน:</b> '+esc(data.trainer||'ยังไม่ระบุ')+'</p><p><b>กลุ่มเป้าหมาย:</b> '+esc(data.targetGroup||'พนักงานทุกคนใน Section')+'</p><h3>หัวข้ออบรม</h3><ol>'+trainingItems(data.training).map(item=>'<li><b>'+esc(item.title)+'</b>'+(item.detail&&item.detail!==item.title?'<br>'+esc(item.detail):'')+'</li>').join('')+'</ol><p><b>วิธีอบรม:</b> '+esc(data.method||'-')+'</p><p><b>เกณฑ์ผ่าน:</b> '+esc(data.criteria||'-')+'</p></article>';
+    });
+    const title='แผนการเทรนนิ่งประจำปี '+ctx.year;
+    const pages=[0,1].map(pair=>'<section class="annual-page"><header><div>JINRONG ELECTRONICS TECHNOLOGY (THAILAND) CO., LTD.</div><h1>'+esc(title)+'</h1><p>'+esc(ctx.section)+'　•　'+esc(ctx.machineType?machineTypesForSection(ctx.section).find(item=>item.id===ctx.machineType)?.label||ctx.machineType:'Section Matrix (รวม Section)')+'</p></header><main>'+quarters.slice(pair*2,pair*2+2).join('')+'</main><footer>แผนอบรม '+esc(ctx.year)+'　•　'+esc(ctx.section)+'　•　หน้า '+(pair+1)+' / 2</footer></section>').join('');
+    const root=document.createElement('div');root.setAttribute('aria-hidden','true');root.style.cssText='position:fixed;left:0;top:0;z-index:-1;width:297mm;background:#fff;color:#152536;font:12px/1.45 Arial,Tahoma,sans-serif';
+    root.innerHTML='<style>*{box-sizing:border-box}.annual-page{width:297mm;height:210mm;padding:10mm 12mm;background:#fff;display:flex;flex-direction:column;overflow:hidden;page-break-after:always}.annual-page header{border-bottom:2px solid #245b91;padding-bottom:3mm;margin-bottom:4mm}.annual-page header div{font-size:9px;color:#52677b}.annual-page h1{font-size:20px;margin:2mm 0;color:#173f63}.annual-page header p{margin:0;font-size:12px}.annual-page main{display:grid;grid-template-columns:1fr 1fr;gap:8mm;flex:1;min-height:0}.annual-quarter{border:1px solid #b8c9da;border-top:3px solid #2563a8;border-radius:4px;padding:5mm;overflow:hidden}.annual-quarter h2{font-size:17px;color:#173f63;margin:0 0 3mm}.annual-quarter h3{font-size:13px;margin:3mm 0 1mm}.annual-quarter p{margin:1.5mm 0}.annual-quarter ol{padding-left:5mm;margin:1mm 0}.annual-quarter li{margin:1.5mm 0;break-inside:avoid}.annual-page footer{border-top:1px solid #c8d5df;padding-top:2mm;margin-top:3mm;font-size:9px;text-align:right;color:#52677b}</style>'+pages;
+    document.body.append(root);
+    try {
+      await document.fonts?.ready;
+      const pdf=new window.jspdf.jsPDF({orientation:'landscape',unit:'mm',format:'a4',compress:true});
+      for(const [i,page] of [...root.querySelectorAll('.annual-page')].entries()){
+        const canvas=await window.html2canvas(page,{scale:2,backgroundColor:'#fff',logging:false});
+        if(i)pdf.addPage('a4','landscape');
+        pdf.addImage(canvas.toDataURL('image/jpeg',.94),'JPEG',0,0,297,210,undefined,'FAST');
+      }
+      const safe=(ctx.section+'_'+(ctx.machineType||'All')+'_'+ctx.year).replace(/[^A-Za-z0-9ก-๙_-]+/g,'_');
+      pdf.save('Annual_Training_Plan_'+safe+'.pdf');
+    } finally { root.remove(); }
+  }
   function recordKey(ctx, q, topicIndex) {
     return ctx.year + '__' + ctx.sectionKey + '__' + q + '__' + topicIndex;
   }
@@ -481,7 +504,7 @@
       if (!document.body.contains(host)) return;
       const examSnapshot = examProgressSnapshot(ctx);
       host.innerHTML = '<div class="exam-detail-title"><div><h3>แผนการเทรนนิ่ง Q1–Q4</h3><p>' +
-        esc(ctx.section) + ' • ปี ' + esc(ctx.year) + (ctx.machineType?' • '+esc(availableTypes.find(item=>item.id===ctx.machineType)?.label||ctx.machineType):' • Section Matrix') + '</p></div><div class="actions no-print">'+(isAdmin()?'<button type="button" data-save-annual-plan>บันทึกแผนอบรมทั้งปี</button>':'')+'<button type="button" class="secondary" data-training-refresh>อัปเดตสถานะ</button></div></div><label class="no-print">หัวข้อ Matrix<select data-plan-machine-type><option value="">Section Matrix (รวม Section)</option>'+availableTypes.map(item=>'<option value="'+esc(item.id)+'" '+(item.id===ctx.machineType?'selected':'')+'>'+esc(item.label)+'</option>').join('')+'</select></label><p class="modal-note">หัวข้อแนะนำสามารถปรับให้ตรงกับงานจริงของ Section · กดชื่อหัวข้อเพื่อดูเนื้อหาและแบบฟอร์มอบรม</p>' +
+        esc(ctx.section) + ' • ปี ' + esc(ctx.year) + (ctx.machineType?' • '+esc(availableTypes.find(item=>item.id===ctx.machineType)?.label||ctx.machineType):' • Section Matrix') + '</p></div><div class="actions no-print">'+(isAdmin()?'<button type="button" data-save-annual-plan>บันทึกแผนอบรมทั้งปี</button>':'')+'<button type="button" data-download-annual-plan>ดาวน์โหลดแผนอบรมทั้งปี PDF</button><button type="button" class="secondary" data-training-refresh>อัปเดตสถานะ</button></div></div><label class="no-print">หัวข้อ Matrix<select data-plan-machine-type><option value="">Section Matrix (รวม Section)</option>'+availableTypes.map(item=>'<option value="'+esc(item.id)+'" '+(item.id===ctx.machineType?'selected':'')+'>'+esc(item.label)+'</option>').join('')+'</select></label><p class="modal-note">หัวข้อแนะนำสามารถปรับให้ตรงกับงานจริงของ Section · กดชื่อหัวข้อเพื่อดูเนื้อหาและแบบฟอร์มอบรม</p>' +
         '<p class="modal-note">อบรมเสร็จแล้ว กดบันทึกอบรม / หลักฐาน แล้วเลือกยืนยันอบรมเสร็จ ระบบจะแสดงพร้อมสอบ • แนบรูป ใบลงชื่อ หรือ PDF เพิ่มเติมได้</p><p class="modal-note no-print" data-plan-sync role="status"></p><p class="modal-note no-print" data-evidence-sync role="status"></p><div class="exam-detail-grid">' + QUARTERS.map(q => cardHtml(q, plan[q] || defaults(ctx.section,false,ctx.machineType)[q],ctx,examSnapshot)).join('') + '</div>';
       host.querySelectorAll('[data-plan-topic]').forEach(button => { button.onclick = () => openTrainingTopic(ctx, button.dataset.quarter, plan[button.dataset.quarter], Number(button.dataset.planTopic)); });
       host.querySelectorAll('[data-plan-slides]').forEach(button => { button.onclick = () => { const q=button.dataset.quarter,quarter=plan[q],item=trainingItems(quarter.training)[Number(button.dataset.planSlides)];window.PPMSTrainingLessons?.open({ctx,q,quarter,item},button); }; });
@@ -497,6 +520,8 @@
       host.querySelectorAll('[data-plan-edit]').forEach(button => { button.onclick = () => openEditor(ctx, plan, button.dataset.planEdit); });
       const saveAnnual=host.querySelector('[data-save-annual-plan]');
       if(saveAnnual)saveAnnual.onclick=async()=>{if(!confirm('บันทึกแผนอบรม Q1–Q4 ของ '+ctx.section+' ปี '+ctx.year+' พร้อมกันหรือไม่?'))return;saveAnnual.disabled=true;try{await saveAnnualPlan(ctx,plan);render();alert('บันทึกแผนอบรมทั้งปี Q1–Q4 เรียบร้อยแล้ว')}catch(error){saveAnnual.disabled=false;alert('บันทึกแผนทั้งปีไม่สำเร็จ: '+error.message)}};
+      const downloadAnnual=host.querySelector('[data-download-annual-plan]');
+      if(downloadAnnual)downloadAnnual.onclick=async()=>{downloadAnnual.disabled=true;const old=downloadAnnual.textContent;downloadAnnual.textContent='กำลังสร้าง PDF…';try{await downloadAnnualPlan(ctx,plan);downloadAnnual.textContent='ดาวน์โหลด PDF แล้ว';setTimeout(()=>{if(downloadAnnual.isConnected){downloadAnnual.disabled=false;downloadAnnual.textContent=old}},1800)}catch(error){alert('ดาวน์โหลดแผนทั้งปีไม่สำเร็จ: '+error.message);downloadAnnual.disabled=false;downloadAnnual.textContent=old}};
       host.querySelectorAll('[data-exam-detail-view]').forEach(element => {
         element.onclick = event => {
           event.stopPropagation();
