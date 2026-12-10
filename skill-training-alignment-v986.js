@@ -62,7 +62,21 @@
   const matches=list.filter(k=>definitions[k]&&new RegExp(definitions[k][1],'i').test(item.title));
   return matches.length===1?matches[0]:'';
  }
- function detail(skill){return definitions[skill]?.[2]||'ทบทวนมาตรฐาน '+skill+' ของ Section ตรวจ Revision ฝึกตาม WI กับผู้สอน ตรวจยืนยันผล บันทึกและแจ้งความผิดปกติตามขั้นตอน'}
+ const sortingDetails={
+  'อ่าน Drawing และ Q-Point งาน Auto Parts':'ยืนยัน Part No. และ Revision แล้วระบุจุดควบคุมจาก Drawing และ Q-Point ของชิ้นงาน',
+  'เทียบตัวอย่าง OK / NG ตามเกณฑ์ลูกค้า':'เทียบตำแหน่งและขนาดของตำหนิกับ Limit Sample ที่อนุมัติ เมื่อเกณฑ์ไม่ชัดเจนให้แยกกักและแจ้ง Leader',
+  'ตรวจรอยขีด รอยบุบ ครีบ รอยแตก และสนิม':'หมุนชิ้นงานตามลำดับตรวจจนเห็นทั้งผิว ขอบ รู และมุม ใช้แสงตาม WI แล้วเทียบตำหนิกับตัวอย่าง',
+  'ตรวจมิติด้วยเกจตาม WI':'ตรวจสถานะสอบเทียบและยืนยันรหัสเกจที่ระบุใน WI ใช้ตำแหน่งวัดและเกณฑ์ตาม Drawing',
+  'คัดแยก NG และสอบย้อนกลับ Lot':'แยก NG จากชิ้นงานผ่านทันที เก็บรหัส Part, Lot และจำนวนที่คัดพบไว้กับป้ายสถานะ',
+  'บรรจุและติดฉลากป้องกันชิ้นงานปะปน':'ยืนยันชนิดภาชนะ ตัวกั้น ทิศทาง จำนวน และฉลากตาม Packing Standard ของ Part',
+  'การป้องกัน ESD และการจับชิ้นงาน':'ตรวจสถานะพื้นที่ป้องกัน ESD และอุปกรณ์กราวด์ตาม WI ก่อนจับชิ้นงาน จับบริเวณที่มาตรฐานกำหนด',
+  'ตรวจขั้ว ทิศทาง และรหัสชิ้นส่วน':'อ้างอิงสัญลักษณ์ขั้วและทิศทางจาก Drawing และตัวอย่างอนุมัติ ยืนยันรหัสก่อนเริ่มคัด',
+  'ตรวจขา Connector งอ ขาด หรือเสียหาย':'ตรวจแนวและจำนวนขาตามตำแหน่งที่ระบุโดยไม่ใช้แรงดัดหรือกด เทียบตัวอย่างที่อนุมัติ',
+  'ตรวจรอยบัดกรีและสิ่งปนเปื้อนตามเกณฑ์':'ตรวจสะพานบัดกรี รอยบัดกรีผิดปกติ และสิ่งแปลกปลอมโดยเทียบภาพเกณฑ์ที่อนุมัติ',
+  'ตรวจด้วยกล้องหรือแสงตาม WI':'ยืนยันกำลังขยาย แสง มุม และตำแหน่งตรวจตาม WI แล้วตรวจทุกจุดตามลำดับ',
+  'แยกงาน NG และใช้บรรจุภัณฑ์กันไฟฟ้าสถิตตาม WI':'ระบุสถานะ Part No. และ Lot แล้วแยกชิ้นงานตาม WI ใช้บรรจุภัณฑ์ป้องกัน ESD ตามมาตรฐานของ Part'
+ };
+ function detail(skill){return sortingDetails[skill]||definitions[skill]?.[2]||'ทบทวนมาตรฐาน '+skill+' ของ Section ตรวจ Revision ฝึกตาม WI กับผู้สอน ตรวจยืนยันผล บันทึกและแจ้งความผิดปกติตามขั้นตอน'}
  function defaults(section,plan,machineType=''){
   const list=[...new Map(skills(section,machineType).map(skill=>[normalize(skill),skill])).values()];
   const themes={Q1:'พื้นฐานและการปฏิบัติตามมาตรฐาน',Q2:'ฝึกปฏิบัติและตรวจยืนยันก่อนผลิต',Q3:'ควบคุมคุณภาพและสอบย้อนกลับ',Q4:'ทบทวนประจำปีและประเมินความสามารถ'};
@@ -113,6 +127,18 @@
    }
   };
   const custom=machineType?machineSets[machineType]:sectionSets[section];
+  if(machineType&&list.length){
+   return Object.fromEntries(Object.entries(plan).map(([q,value])=>{
+    // Keep each catalog topic attached to its own assessment column.
+    const offset=(Number(q.slice(1))-1)*Math.ceil(list.length/4);
+    const count=Math.min(list.length,6);
+    const topics=Array.from({length:count},(_,index)=>list[(offset+index)%list.length]);
+    const entries=topics.map(skill=>[skill,detail(skill)]);
+    const exercises=custom?.[q]||[];
+    const training=entries.map(([skill,description],index)=>skill+' — '+themes[q]+': '+description+(exercises[index]?' · กิจกรรมทบทวน: '+exercises[index]:'')).join('\n');
+    return [q,{...value,machineType,training,exam:topics.join('\n'),skillLinks:Object.fromEntries(topics.map(skill=>[normalize(skill),skill]))}];
+   }));
+  }
   if(custom&&list.length){
    const skillFor=(title,index)=>{
     const text=title.toLowerCase();
@@ -136,8 +162,8 @@
    return [q,{...value,training,exam}];
   }));
  }
- function assessed(section,questions,answers){
-  const out={};questions.forEach((q,i)=>{const key=skills(section).includes(q.skillKey)?q.skillKey:resolve(section,{title:q.skill});if(!key)return;const row=out[key]||={correct:0,total:0};row.total++;if(Number(answers['q'+(i+1)])===Number(q.correct))row.correct++});
+ function assessed(section,questions,answers,machineType=''){
+  const list=skills(section,machineType),out=Object.create(null);questions.forEach((q,i)=>{const key=list.includes(q.skillKey)?q.skillKey:resolve(section,{title:q.skill},null,machineType);if(!key)return;const row=out[key]||={correct:0,total:0};row.total++;if(Number(answers['q'+(i+1)])===Number(q.correct))row.correct++});
   for(const row of Object.values(out))row.score=Math.round(row.correct/row.total*100);return out;
  }
  function badge(section,item,plan){const key=resolve(section,item,plan,plan?.machineType||'');return '<small class="training-skill-link">'+(key?'Skill Matrix: '+window.PPMSTrainingPlanService.esc(key):'หัวข้อเสริม — ยังไม่เชื่อม Skill Matrix')+'</small>'}

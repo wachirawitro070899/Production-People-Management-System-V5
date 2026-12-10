@@ -33,6 +33,7 @@
   if (!section || !isEditor()) return null;
   const defaultSkills = window.PPMSSkillCatalog?.forSection?.(section) || [];
   if (!matrixSection) return {section, defaultSkills, people:[], catalogOnly:true};
+  const matrixPeople = new Set((window.PPMS_RUNTIME?.matrixWorkTypePeople?.()||[]).map(person=>String(person.id)));
   const ids = new Set([...document.querySelectorAll('.skill-matrix-table .emp-col[data-skill-edit]')].map(cell=>cell.dataset.skillEdit));
   const runtime = window.PPMS_RUNTIME?.monthReportContext?.();
   if (!runtime?.isAdmin) return null;
@@ -40,7 +41,7 @@
   return {
    section,sortingGroup:sorting?.selectedOptions[0]?.textContent||'',
    defaultSkills,
-   people:(runtime.employees||[]).filter(person=>ids.has(String(person.id)))
+   people:(runtime.employees||[]).filter(person=>ids.has(String(person.id)) || (document.querySelector('#matrixMachineType')?.value && matrixPeople.has(String(person.id))))
   };
  }
  const isEditor = () => sessionStorage.getItem('ppms_admin') === '1' && window.PPMSAccess?.permission?.() === 'edit';
@@ -49,6 +50,7 @@
   config = next;
   try { localStorage.setItem(cacheKey, JSON.stringify(config)); } catch {}
   syncTrainingPicker();
+  window.dispatchEvent(new Event('ppms-work-type-catalog-changed'));
  }
  function topicRows(rows) {
   return Array.isArray(rows) ? rows.filter(row => row && typeof row.id === 'string' && typeof row.label === 'string') : [];
@@ -60,6 +62,16 @@
  function typesFor(section) {
   const name = sectionName(section);
   return Object.entries({...builtInTypes, ...config.types}).filter(([, type]) => type && sectionName(type.section) === name);
+ }
+ const selectionKey = section => 'ppms_work_type::' + sectionName(section);
+ function selectedType(section) {
+  const stored = sessionStorage.getItem(selectionKey(section)) ?? sessionStorage.getItem('ppms_training_machine_type') ?? '';
+  return typesFor(section).some(([id]) => id === stored) ? stored : '';
+ }
+ function selectType(section,id) {
+  sessionStorage.setItem(selectionKey(section), id);
+  sessionStorage.removeItem('ppms_training_machine_type');
+  for (const key of ['matrixSec','examPlanSection','examCheckSection']) sessionStorage.setItem(key, sectionName(section));
  }
  function typeTopics(id) {
   const saved = topicRows(config.types?.[id]?.topics);
@@ -80,7 +92,11 @@
   sectionTopics:configuredSection,
   sectionLabel:(section,id)=>configuredSection(section)?.find(topic=>topic.id===id)?.label,
   machineTypesForSection:section=>typesFor(section).map(([id,type])=>({id,label:type.label})),
-  forMachineType:id=>typeTopics(id).map(topic=>topic.label)
+  forMachineType:id=>typeTopics(id).map(topic=>topic.label),
+  machineTopicRows:typeTopics,
+  selectedType,selectType,
+  machineTypeLabel:(section,id)=>typesFor(section).find(([key])=>key===id)?.[1].label||id,
+  employeeHasType:(employee,id)=>Array.isArray(employee?.skillMachineTypes)&&employee.skillMachineTypes.includes(id)
  };
  Object.assign(api,catalogMethods);
  function updateCatalog(path,value) {
@@ -170,7 +186,7 @@
   dialog.showModal();
   const status = dialog.querySelector('[data-status]');
   const editor = dialog.querySelector('[data-editor]');
-  let selected = '';
+  let selected = selectedType(section);
   let busy = false;
   function render(message='') {
    if (!dialog.open) return;
@@ -183,7 +199,7 @@
    const topicEditor = mode==='section'||type ? '<h3>หัวข้อทักษะ'+(type?' · '+esc(type.label):'รวมแผนก')+'</h3><div data-topics>'+topics.map(topicMarkup).join('')+'</div><div class="msm-actions"><button type="button" class="secondary" data-add-topic>เพิ่มหัวข้อ</button><button type="button" data-save-topics>บันทึกหัวข้อ</button></div>' : '<p>เพิ่มประเภทงานเพื่อกำหนดหัวข้อและประเมินทักษะ</p>';
    editor.innerHTML = typePicker+topicEditor+(!context.catalogOnly&&(mode==='section'||type)?peopleMarkup(people,topics,mode==='section'?null:selected):'');
    const picker = editor.querySelector('[data-type]');
-   if (picker) picker.onchange=()=>{selected=picker.value;render();};
+   if (picker) picker.onchange=()=>{selected=picker.value;selectType(section,selected);window.dispatchEvent(new Event('ppms-work-type-changed'));render();};
    const addType = editor.querySelector('[data-add-type]');
    if (addType) addType.onsubmit=event=>{
     event.preventDefault();
@@ -196,7 +212,7 @@
     void run(async()=>{
      await updateCatalog('types/'+id,fresh);
      acceptConfig({...config,types:{...config.types,[id]:fresh}});
-     selected=id;
+     selected=id;selectType(section,id);window.dispatchEvent(new Event('ppms-work-type-changed'));
      render('เพิ่มประเภทงานแล้ว แก้หัวข้อให้ตรงกับงานจริงได้');
     });
    };

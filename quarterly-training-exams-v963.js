@@ -47,8 +47,8 @@
     const quiz=deck.pages.flatMap(p=>p.questions||[]).filter(q=>q.question&&q.answer);
     return {...topic,skillKey,facts,quiz,lessonRevision:hash(JSON.stringify(deck.pages))};
    }));
-   const rev=aligned?hash(JSON.stringify([revision(plan),compiled.map(t=>[t.skillKey,t.lessonRevision||''])])):revision(plan);
-   const state={ctx,quarter,plan,aligned,at:Date.now(),topics:compiled,snapshot:{section:ctx.section,year:ctx.year,quarter,organizationDivision:ctx.scope.division,organizationPlant:ctx.scope.plant,revision:rev,source:plan._saved?'saved-plan':'suggested-plan',topics:compiled.map(t=>({index:t.index,title:t.title,detail:t.detail,skillKey:t.skillKey,lessonRevision:t.lessonRevision||''})),method:plan.method||'',criteria:plan.criteria||''}};
+   const rev=aligned?hash(JSON.stringify([revision(plan),compiled.map(t=>[t.skillKey,t.lessonRevision||'']),...(ctx.machineType?[ctx.key]:[])])):revision(plan);
+   const state={ctx,quarter,plan,aligned,at:Date.now(),topics:compiled,snapshot:{section:ctx.section,year:ctx.year,quarter,machineType:ctx.machineType,organizationDivision:ctx.scope.division,organizationPlant:ctx.scope.plant,revision:rev,source:plan._saved?'saved-plan':'suggested-plan',topics:compiled.map(t=>({index:t.index,title:t.title,detail:t.detail,skillKey:t.skillKey,lessonRevision:t.lessonRevision||''})),method:plan.method||'',criteria:plan.criteria||''}};
    plans.set(k,state);return state;
   }).finally(()=>jobs.delete(k));jobs.set(k,job);return job;
  }
@@ -61,10 +61,16 @@
  }
  function questions(input,bank,pool=[]){
   const state=plans.get(key(input));if(!state)throw Error('ยังโหลดแผนอบรมไม่สำเร็จ');
-  const topics=input.examType==='upskill'&&input.targetSkills?.length?state.topics.filter(t=>input.targetSkills.includes(t.skillKey)):state.topics;
+  const targets=input.examType==='upskill'?input.targetSkills||[]:[];
+  const focused=targets.length?state.topics.filter(t=>targets.includes(t.skillKey)):[];
+  const topics=focused.length||(!state.ctx.machineType&&targets.length)?focused:state.topics;
   if(!topics.length)throw Error('ไม่มีหัวข้ออบรมที่ตรงกับสกิลเป้าหมาย กรุณาเพิ่มหัวข้อในแผนอบรมก่อนสอบ');
   const rev=state.snapshot.revision,count=Number(input.count)||20,used=new Set();
   const candidates=[...(bank||[]),...pool].filter(q=>q&&q.text&&Array.isArray(q.options)&&q.options.length===4&&Number.isInteger(Number(q.correct))&&Number(q.correct)>=0&&Number(q.correct)<4);
+  const topicsByIndex=new Map(topics.map(topic=>[topic.index,topic]));
+  if(state.ctx.machineType&&candidates.length===count&&candidates.every(q=>q.trainingPlanRevision===rev&&topicsByIndex.has(Number(q.trainingTopicIndex)))){
+   return candidates.map(q=>({...q,options:[...q.options],skill:topicsByIndex.get(Number(q.trainingTopicIndex)).skillKey,skillKey:topicsByIndex.get(Number(q.trainingTopicIndex)).skillKey}));
+  }
   return Array.from({length:count},(_,i)=>{
    const topic=topics[i%topics.length],matches=candidates.filter(q=>!used.has(normalize(q.text))).map(q=>({q,score:state.aligned?(q.trainingPlanRevision===rev&&Number(q.trainingTopicIndex)===topic.index?100:0):match(q,topic,rev)})).filter(x=>x.score>0).sort((a,b)=>b.score-a.score||parseInt(hash(input.setName+'|'+a.q.text),16)-parseInt(hash(input.setName+'|'+b.q.text),16));
    let q=matches[0]?.q;if(q){used.add(normalize(q.text));q={...q,options:[...q.options]};}else q=planQuestion(topic,input,i,rev,Math.floor(i/topics.length));

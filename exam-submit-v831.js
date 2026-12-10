@@ -23,8 +23,10 @@ async function submit(key,record,recover=false){
    const safe=value=>btoa(unescape(encodeURIComponent(String(value)))).replace(/=+$/,'').replace(/\+/g,'-').replace(/\//g,'_');
    const division=record.organizationDivision||'Production Division',plant=record.organizationPlant||'โรง 1',section=String(record.section||''),year=Number(record.trainingPlan?.year||String(record.date||record.createdAt).slice(0,4));
    if(section&&Number.isInteger(year)&&year>=2020&&year<=2100){
-    const sectionKey=division==='Production Division'&&plant==='โรง 1'?safe(section):'scope_'+safe(division+'::'+plant+'::'+section);
-    notifications['trainingExamNotifications/'+year+'/'+sectionKey+'/'+record.quarter+'/'+safe(record.employeeId)]={employeeId:String(record.employeeId),employeeName:record.employeeName||'',section,year,quarter:record.quarter,examType:'quarterly',organizationDivision:division,organizationPlant:plant,score:Number(record.score),result:record.result||'',approvalStatus:record.approvalStatus||'',forcedExit:!!record.forcedExit,date:record.date||'',createdAt:record.createdAt,resultId:record.createdAt,recordKey:record.examRecordKey||key,trainingPlanRevision:record.trainingPlan?.revision||'',receivedAt};
+    const workType=record.machineType||record.trainingPlan?.machineType||'';
+    const baseSectionKey=division==='Production Division'&&plant==='โรง 1'?safe(section):'scope_'+safe(division+'::'+plant+'::'+section);
+    const sectionKey=baseSectionKey+(workType?'/machineTypes/'+safe(workType):'');
+    notifications['trainingExamNotifications/'+year+'/'+sectionKey+'/'+record.quarter+'/'+safe(record.employeeId)]={employeeId:String(record.employeeId),employeeName:record.employeeName||'',section,machineType:workType,year,quarter:record.quarter,examType:'quarterly',organizationDivision:division,organizationPlant:plant,score:Number(record.score),result:record.result||'',approvalStatus:record.approvalStatus||'',forcedExit:!!record.forcedExit,date:record.date||'',createdAt:record.createdAt,resultId:record.createdAt,recordKey:record.examRecordKey||key,trainingPlanRevision:record.trainingPlan?.revision||'',receivedAt};
    }
   }
   await request('',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({
