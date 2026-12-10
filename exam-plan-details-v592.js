@@ -191,6 +191,29 @@
     plan[q] = {...next, _saved:true};
     try { localWrite(ctx.key, plan); } catch (_) {}
   }
+  async function saveAnnualPlan(ctx, plan) {
+    if (!isAdmin()) throw new Error('บัญชีนี้ไม่มีสิทธิ์แก้ไขแผน');
+    if (!dbReady() || navigator.onLine === false) throw new Error('กรุณาเชื่อมต่ออินเทอร์เน็ตก่อนบันทึกแผน');
+    const next = {}, expected = {};
+    for (const q of QUARTERS) {
+      const quarter = {...(plan[q] || defaults(ctx.section,false,ctx.machineType)[q])};
+      expected[q] = quarter._expectedSaved || (quarter._saved ? {...quarter} : null);
+      delete quarter._saved; delete quarter._expectedSaved;
+      quarter.updatedAt = new Date().toISOString();
+      next[q] = quarter;
+    }
+    let matched = false;
+    const result = await ensureFirebase().ref(ROOT+'/'+ctx.year+'/'+ctx.sectionKey).transaction(current => {
+      const existing = current && typeof current === 'object' ? current : {};
+      matched = QUARTERS.every(q => canonical(existing[q] || null) === canonical(expected[q]));
+      return matched ? {...existing,...next} : undefined;
+    });
+    if (!result.committed || !matched) throw new Error('แผนบางไตรมาสถูกแก้ไขจากเครื่องอื่น กรุณาอัปเดตสถานะแล้วตรวจแผนก่อนบันทึก');
+    freshPlans.delete(ctx.key);
+    window.PPMSQuarterlyTraining?.invalidate(ctx);
+    QUARTERS.forEach(q => { plan[q] = {...next[q],_saved:true}; });
+    try { localWrite(ctx.key,plan); } catch (_) {}
+  }
   function recordKey(ctx, q, topicIndex) {
     return ctx.year + '__' + ctx.sectionKey + '__' + q + '__' + topicIndex;
   }
@@ -458,7 +481,7 @@
       if (!document.body.contains(host)) return;
       const examSnapshot = examProgressSnapshot(ctx);
       host.innerHTML = '<div class="exam-detail-title"><div><h3>แผนการเทรนนิ่ง Q1–Q4</h3><p>' +
-        esc(ctx.section) + ' • ปี ' + esc(ctx.year) + (ctx.machineType?' • '+esc(availableTypes.find(item=>item.id===ctx.machineType)?.label||ctx.machineType):' • Section Matrix') + '</p></div><button type="button" class="secondary no-print" data-training-refresh>อัปเดตสถานะ</button></div><label class="no-print">หัวข้อ Matrix<select data-plan-machine-type><option value="">Section Matrix (รวม Section)</option>'+availableTypes.map(item=>'<option value="'+esc(item.id)+'" '+(item.id===ctx.machineType?'selected':'')+'>'+esc(item.label)+'</option>').join('')+'</select></label><p class="modal-note">หัวข้อแนะนำสามารถปรับให้ตรงกับงานจริงของ Section · กดชื่อหัวข้อเพื่อดูเนื้อหาและแบบฟอร์มอบรม</p>' +
+        esc(ctx.section) + ' • ปี ' + esc(ctx.year) + (ctx.machineType?' • '+esc(availableTypes.find(item=>item.id===ctx.machineType)?.label||ctx.machineType):' • Section Matrix') + '</p></div><div class="actions no-print">'+(isAdmin()?'<button type="button" data-save-annual-plan>บันทึกแผนอบรมทั้งปี</button>':'')+'<button type="button" class="secondary" data-training-refresh>อัปเดตสถานะ</button></div></div><label class="no-print">หัวข้อ Matrix<select data-plan-machine-type><option value="">Section Matrix (รวม Section)</option>'+availableTypes.map(item=>'<option value="'+esc(item.id)+'" '+(item.id===ctx.machineType?'selected':'')+'>'+esc(item.label)+'</option>').join('')+'</select></label><p class="modal-note">หัวข้อแนะนำสามารถปรับให้ตรงกับงานจริงของ Section · กดชื่อหัวข้อเพื่อดูเนื้อหาและแบบฟอร์มอบรม</p>' +
         '<p class="modal-note">อบรมเสร็จแล้ว กดบันทึกอบรม / หลักฐาน แล้วเลือกยืนยันอบรมเสร็จ ระบบจะแสดงพร้อมสอบ • แนบรูป ใบลงชื่อ หรือ PDF เพิ่มเติมได้</p><p class="modal-note no-print" data-plan-sync role="status"></p><p class="modal-note no-print" data-evidence-sync role="status"></p><div class="exam-detail-grid">' + QUARTERS.map(q => cardHtml(q, plan[q] || defaults(ctx.section,false,ctx.machineType)[q],ctx,examSnapshot)).join('') + '</div>';
       host.querySelectorAll('[data-plan-topic]').forEach(button => { button.onclick = () => openTrainingTopic(ctx, button.dataset.quarter, plan[button.dataset.quarter], Number(button.dataset.planTopic)); });
       host.querySelectorAll('[data-plan-slides]').forEach(button => { button.onclick = () => { const q=button.dataset.quarter,quarter=plan[q],item=trainingItems(quarter.training)[Number(button.dataset.planSlides)];window.PPMSTrainingLessons?.open({ctx,q,quarter,item},button); }; });
@@ -472,6 +495,8 @@
         recordSummaries.delete(ctx.key);freshPlans.delete(ctx.key);host.remove();enhance();
       };
       host.querySelectorAll('[data-plan-edit]').forEach(button => { button.onclick = () => openEditor(ctx, plan, button.dataset.planEdit); });
+      const saveAnnual=host.querySelector('[data-save-annual-plan]');
+      if(saveAnnual)saveAnnual.onclick=async()=>{if(!confirm('บันทึกแผนอบรม Q1–Q4 ของ '+ctx.section+' ปี '+ctx.year+' พร้อมกันหรือไม่?'))return;saveAnnual.disabled=true;try{await saveAnnualPlan(ctx,plan);render();alert('บันทึกแผนอบรมทั้งปี Q1–Q4 เรียบร้อยแล้ว')}catch(error){saveAnnual.disabled=false;alert('บันทึกแผนทั้งปีไม่สำเร็จ: '+error.message)}};
       host.querySelectorAll('[data-exam-detail-view]').forEach(element => {
         element.onclick = event => {
           event.stopPropagation();
