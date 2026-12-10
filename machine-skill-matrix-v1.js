@@ -61,7 +61,8 @@
  }
  function typesFor(section) {
   const name = sectionName(section);
-  return Object.entries({...builtInTypes, ...config.types}).filter(([, type]) => type && sectionName(type.section) === name);
+  const hidden = config.disabledTypes && typeof config.disabledTypes === 'object' ? config.disabledTypes : {};
+  return Object.entries({...builtInTypes, ...config.types}).filter(([id, type]) => type && !hidden[id] && sectionName(type.section) === name);
  }
  const selectionKey = section => 'ppms_work_type::' + sectionName(section);
  function selectedType(section) {
@@ -195,11 +196,32 @@
    if (mode==='type' && !types.some(([id]) => id===selected)) selected=types[0]?.[0] || '';
    const type = types.find(([id]) => id===selected)?.[1];
    const topics = mode==='section' ? configuredSection(section) || context.defaultSkills.map(id=>({id,label:id})) : typeTopics(selected);
-   const typePicker = mode==='type' ? '<div class="msm-actions"><label>ประเภทงาน <select data-type '+(!types.length?'disabled':'')+'>'+types.map(([id,item])=>'<option value="'+esc(id)+'" '+(id===selected?'selected':'')+'>'+esc(item.label)+'</option>').join('')+'</select></label><form class="msm-actions" data-add-type><label>ชื่อประเภทงานใหม่ <input name="label" required maxlength="80" placeholder="เช่น ประเภทเครื่องหรือกลุ่มสินค้า"></label><button type="submit">เพิ่มประเภทงาน</button></form></div>' : '';
+   const typePicker = mode==='type' ? '<div class="msm-actions"><label>ประเภทงาน <select data-type '+(!types.length?'disabled':'')+'>'+types.map(([id,item])=>'<option value="'+esc(id)+'" '+(id===selected?'selected':'')+'>'+esc(item.label)+'</option>').join('')+'</select></label><button type="button" class="secondary" data-delete-type '+(!type?'disabled':'')+'>ลบประเภทงานที่เลือก</button><form class="msm-actions" data-add-type><label>ชื่อประเภทงานใหม่ <input name="label" required maxlength="80" placeholder="เช่น ประเภทเครื่องหรือกลุ่มสินค้า"></label><button type="submit">เพิ่มประเภทงาน</button></form></div>' : '';
    const topicEditor = mode==='section'||type ? '<h3>หัวข้อทักษะ'+(type?' · '+esc(type.label):'รวมแผนก')+'</h3><div data-topics>'+topics.map(topicMarkup).join('')+'</div><div class="msm-actions"><button type="button" class="secondary" data-add-topic>เพิ่มหัวข้อ</button><button type="button" data-save-topics>บันทึกหัวข้อ</button></div>' : '<p>เพิ่มประเภทงานเพื่อกำหนดหัวข้อและประเมินทักษะ</p>';
    editor.innerHTML = typePicker+topicEditor+(!context.catalogOnly&&(mode==='section'||type)?peopleMarkup(people,topics,mode==='section'?null:selected):'');
    const picker = editor.querySelector('[data-type]');
    if (picker) picker.onchange=()=>{selected=picker.value;selectType(section,selected);window.dispatchEvent(new Event('ppms-work-type-changed'));render();};
+   const deleteType = editor.querySelector('[data-delete-type]');
+   if (deleteType) deleteType.onclick=()=>{
+    const item=types.find(([id])=>id===selected);
+    if(!item)return;
+    const [id,type]=item;
+    if(!confirm('ลบประเภทงาน “'+type.label+'” ออกจากรายการของ '+section+' หรือไม่?\n\nข้อมูลระดับ Skill และประวัติข้อสอบเดิมของพนักงานจะยังเก็บไว้ แต่จะไม่แสดงประเภทงานนี้ในตัวเลือก'))return;
+    void run(async()=>{
+     const next={...config};
+     if(Object.prototype.hasOwnProperty.call(config.types||{},id)){
+      await updateCatalog('types/'+id,null);
+      next.types={...(config.types||{})};delete next.types[id];
+     }else{
+      const disabledTypes={...(config.disabledTypes||{}),[id]:true};
+      await updateCatalog('disabledTypes/'+id,true);
+      next.disabledTypes=disabledTypes;
+     }
+     acceptConfig(next);selected=typesFor(section)[0]?.[0]||'';selectType(section,selected);
+     window.dispatchEvent(new Event('ppms-work-type-changed'));
+     render('ลบประเภทงานแล้ว • ข้อมูลและประวัติเดิมยังเก็บไว้');
+    });
+   };
    const addType = editor.querySelector('[data-add-type]');
    if (addType) addType.onsubmit=event=>{
     event.preventDefault();
