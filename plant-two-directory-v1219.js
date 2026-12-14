@@ -24,7 +24,7 @@
   m._updatedAt=Math.max(Date.now(),Number(m._updatedAt||0)+1);
   return true;
  }
- const origin=division+'::โรง 1',done='cncToPlantTwo20261214';
+ const origin=division+'::โรง 1',done='cncPlant2Verified1221';
  const cnc=name=>window.PPMSOrganizationScope.sectionGroupKey(name)==='cnc';
  function rosterForCnc(people,map,m){
   return people.filter(e=>{
@@ -62,19 +62,21 @@
   const db=window.firebase.database(),ref=db.ref('settings/organizationMaster');
   const master=(await ref.once('value')).val();
   if(master?.[flag]&&master[done])return true;
-  if(!master?.castingPlant2Dec2026)return false;
+  if(!master?.plants?.includes(plant))return false;
   const [employees,org,deleted]=await Promise.all(['ppms/employees','employeeOrganization','ppms/deletedEmployeeIds'].map(path=>db.ref(path).once('value')));
-  if(!employees.exists()||!org.exists())return false;
+  if(!employees.exists())return false;
   const gone=new Set(Object.values(deleted.val()||{}).map(String));
-  const people=Object.values(employees.val()).filter(e=>e&&!gone.has(String(e.id))&&e.employmentStatus!=='resigned');
-  let map=org.val();
+  const raw=employees.val(),rows=raw.employees||raw;
+  const people=Object.entries(rows).filter(([,e])=>e&&typeof e==='object'&&e.section).map(([k,e])=>({...e,id:e.id||(!Array.isArray(rows)?k:null)})).filter(e=>e.id!=null&&!gone.has(String(e.id))&&e.employmentStatus!=='resigned');
+  let map=org.val()||{};
   const staff=rosterForCnc(people,map,master);
   if(!master[done]){
-   if(!master.plants?.includes(plant)||!master.sectionMap)return false;
+   if(!staff.length||!master.sectionMap)return false;
    const ids=staff.filter(e=>map[e.id]?.plant!==plant).map(e=>String(e.id));
    if(ids.length){
     const saved=await db.ref('employeeOrganization').transaction(current=>{
-     if(!current||ids.some(id=>current[id]?.plant!==map[id]?.plant||current[id]?.division!==map[id]?.division))return;
+     current||={};
+     if(ids.some(id=>current[id]?.plant!==map[id]?.plant||current[id]?.division!==map[id]?.division))return;
      const next={...current};
      for(const id of ids)next[id]={...current[id],division,plant};
      return next;
@@ -82,6 +84,7 @@
     if(!saved.committed)return false;
     map=saved.snapshot.val();
    }
+   if(!staff.every(e=>map[e.id]?.plant===plant))return false;
    localStorage.setItem('ppms_employee_organization_v1',JSON.stringify(map));
   }
   const local=JSON.parse(localStorage.getItem('ppms_v3_employees')||'[]');
@@ -92,7 +95,16 @@
    const moved=transfer(current,staff);
    if(clean(current,people,map)||moved)return current;
   },undefined,false);
-  if(result.committed)window.PPMSOrganizationManager.applyMaster(result.snapshot.val());
+  if(result.committed){
+   window.PPMSOrganizationManager.applyMaster(result.snapshot.val());
+   window.dispatchEvent(new Event('ppms-employees-changed'));
+   if(result.snapshot.val()?.[done]&&!master[done]){
+    const note=document.createElement('div');
+    note.style.cssText='position:fixed;right:18px;bottom:24px;z-index:99999;background:#075647;color:white;border-radius:10px;padding:14px';
+    note.textContent='บันทึก CNC ใน Production โรง 2 แล้ว '+staff.length+' คน';
+    document.body.append(note);setTimeout(()=>note.remove(),12000);
+   }
+  }
   return result.committed&&!!result.snapshot.val()?.[flag];
  }
  let busy=false,attempts=0;
@@ -100,7 +112,7 @@
   if(busy||sessionStorage.getItem('ppms_admin')!=='1'||!window.PPMSAccess?.canEdit()||!window.PPMSOrganizationManager?.applyMaster||window.PPMSOrganizationManager.pendingSections().length)return;
   busy=true;
   try{
-   if(Object.keys(JSON.parse(localStorage.getItem('ppms_v3_pending_employee_saves')||'{}')).length)return;
+   if(Object.values(JSON.parse(localStorage.getItem('ppms_v3_pending_employee_saves')||'{}')).some(job=>cnc(job?.data?.section)))return;
    if(await run()||++attempts>=12)clearInterval(timer);
   }catch(error){console.warn('Plant 2 directory',error);if(++attempts>=12)clearInterval(timer)}
   finally{busy=false}
