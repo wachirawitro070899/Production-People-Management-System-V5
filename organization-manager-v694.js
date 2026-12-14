@@ -430,4 +430,80 @@ document.addEventListener('click',e=>{const select=document.getElementById('fact
 document.addEventListener('submit',e=>{const a=e.target.closest('[data-org-add]');if(a){e.preventDefault();const n=String(new FormData(a).get('name')||'').trim();if(n&&!master[a.dataset.orgAdd].includes(n)){master[a.dataset.orgAdd].push(n);saveMaster()}openConfig();return}const f=e.target.closest('#employeeForm');if(f)sectionOptions()},true);
 let t=0;const formObserver=new MutationObserver(()=>{clearTimeout(t);t=setTimeout(enhance,80)});formObserver.observe(document.getElementById('app')||document.body,{childList:true,subtree:false});const modalBody=document.getElementById('modalBody');if(modalBody)formObserver.observe(modalBody,{childList:true,subtree:false});
 if(FACTORY_PAGE&&sessionStorage.getItem('ppms_admin')!=='1'){document.body.innerHTML='<main style="max-width:680px;margin:60px auto;padding:24px;font-family:Arial,Tahoma,sans-serif"><h2>หน้านี้สำหรับ Admin เท่านั้น</h2><p>กรุณากลับไป Login เป็น Admin ก่อนเข้า Factory Organization</p><a href="index.html">กลับหน้าหลัก</a></main>'}else{db()?.ref('settings/organizationMaster').on('value',s=>{if(s.exists()){const remote=s.val()||{},local=read(MK,DEF),localTime=Number(local._updatedAt||0),remoteTime=Number(remote._updatedAt||0);const pending=hasPendingMasterJobs();master=replayPendingMaster(pending?remote:(localTime>=remoteTime?local:remote));localStorage.setItem(MK,JSON.stringify(master));if(!pending&&localTime>remoteTime)db()?.ref('settings/organizationMaster').set(master).catch(console.warn);enhance();redrawLiveEmployeeChart();window.dispatchEvent(new Event('ppms-organization-changed'));void syncSections()}else if(hasPendingMasterJobs()){applyOrganizationMaster(master);void syncSections()}else saveMaster()},()=>{});db()?.ref('employeeOrganization').once('value').then(s=>{if(s.exists()){emap=s.val()||{};localStorage.setItem(EK,JSON.stringify(emap));for(const job of Object.values(read('ppms_v3_pending_employee_saves',{})))if(job?.organizationScopeUpdate)applyEmployeeScope(job.data);enhance()}}).catch(()=>{});document.addEventListener('DOMContentLoaded',enhance);if(hasPendingMasterJobs()){master=replayPendingMaster(master);localStorage.setItem(MK,JSON.stringify(master))}enhance();setTimeout(()=>void syncSections(),100);try{db()?.ref('.info/connected').on('value',snapshot=>{if(snapshot.val()===true)void syncSections()},()=>{})}catch{}}
+
+// One-time relocation. Keep employee IDs, source section names and skill records.
+const castingGroups=[
+ ['Die-Casting Mold Maintenance Section','ช่างซ่อมแม่พิมพ์อลูมิเนียม','ซ่อมบำรุงแม่พิมพ์หล่ออลูมิเนียม'],
+ ['Die casting','หลอมอลูมิเนียม','หล่ออลูมิเนียม'],
+ ['Polishing / Shot Blasting / X-Ray','คัดครีบ-พ่นทราย-X-Ray']
+];
+const castingKey=x=>String(x||'').trim().toLowerCase().replace(/^แผนก\s*|\s+section$/g,'').replace(/[\s/_-]/g,'');
+const groupOf=x=>castingGroups.findIndex(row=>row.some(n=>castingKey(n)===castingKey(x)));
+const inBranch=e=>groupOf(e.section)>=0||['diecastingspecialist','ผู้เชี่ยวชาญงานหล่ออลูมิเนียม'].includes(castingKey(e.position));
+function relocateCasting(m,people,map){
+ const division='Production Division',plant='โรง 2',prefix=division+'::',dest=prefix+plant;
+ if(!m.sectionMap)throw Error("Missing departments");
+ if(!m.plants?.includes(plant))throw Error('Plant 2 unavailable');
+ const changed=[];
+ for(const e of people){
+  if(!e?.id||!inBranch(e)||e.employmentStatus==='resigned')continue;
+  const old=map[e.id]||{};
+  if((old.division||e.organizationDivision||division)!==division)continue;
+  if(old.plant!==plant){map[e.id]={...old,division,plant};changed.push(e.id)}
+ }
+ const sections=m.sectionMap||={},removed=m.removedSections||={},labels=m.sectionLabels||={},slots=m.sectionPositions||{};
+ const target=sections[dest]||=[];
+ for(const p of m.plants){
+  if(p===plant)continue;
+  const key=prefix+p,src=sections[key]||[];
+  for(const name of src)if(groupOf(name)>=0&&!target.some(t=>groupOf(t)===groupOf(name)))target.push(name);
+  if(sections[key])sections[key]=src.filter(n=>groupOf(n)<0);
+  removed[key]=[...new Set([...(removed[key]||[]),...src.filter(n=>groupOf(n)>=0),...castingGroups.map(g=>g[0])])];
+  if(labels[key])labels[key]=labels[key].filter(item=>{
+   if(groupOf(item.section)<0)return true;
+   labels[dest]||=[];
+   if(!labels[dest].some(x=>groupOf(x.section)===groupOf(item.section)))labels[dest].push(item);
+   return false;
+  });
+  for(const k of Object.keys(slots))if(k.startsWith(key+'::')&&groupOf(k.slice(key.length+2))>=0){
+   const to=dest+k.slice(key.length);
+   slots[to]=[...new Set([...(slots[to]||[]),...slots[k]])];delete slots[k];
+  }
+ }
+ castingGroups.forEach(([name],i)=>{if(!target.some(n=>groupOf(n)===i))target.push(name)});
+ sections[dest]=target;
+ removed[dest]=(removed[dest]||[]).filter(n=>groupOf(n)<0);
+ for(const v of Object.values(m.positionVacancies||{}))if(v?.division===division&&inBranch(v))v.plant=plant;
+ m.castingPlant2Dec2026=true;m._updatedAt=Math.max(Date.now(),Number(m._updatedAt||0)+1);
+ return changed;
+}
+async function moveCastingOnce(){
+ const get={headers:{'X-Firebase-ETag':'true'}};
+ const put=(snapshot,value)=>({method:'PUT',headers:{'Content-Type':'application/json','if-match':snapshot.etag},body:JSON.stringify(value)});
+ const source=await sectionMasterRequest(get);
+ if(source.value?.castingPlant2Dec2026)return true;
+ if(!source.etag||!source.value)return false;
+ const [roster,org,deleted]=await Promise.all(['ppms/employees','employeeOrganization','ppms/deletedEmployeeIds'].map(path=>sectionCloudRequest(path,get)));
+ if(!org.etag||!roster.value)return false;
+ const gone=new Set(Object.values(deleted.value||{}).map(String)),people=Object.values(roster.value).filter(e=>e&&!gone.has(String(e.id)));
+ const map={...org.value},ids=relocateCasting(source.value,people,map);
+ if(ids.length){
+  const saved=await sectionCloudRequest('employeeOrganization',put(org,map));
+  if(saved.status===412||!ids.every(id=>saved.value?.[id]?.plant==='โรง 2'))return false;
+ }
+ emap=map;localStorage.setItem(EK,JSON.stringify(map));
+ const result=await sectionMasterRequest(put(source,source.value));
+ if(result.status===412||!result.value?.castingPlant2Dec2026)return false;
+ applyOrganizationMaster(result.value);
+ return true;
+}
+let castingBusy=false,castingAttempts=0;
+const castingTimer=setInterval(async()=>{
+ if(castingBusy||sessionStorage.getItem('ppms_admin')!=='1'||!window.PPMSAccess?.canEdit()||hasPendingMasterJobs()||Object.keys(read('ppms_v3_pending_employee_saves',{})).length)return;
+ castingBusy=true;
+ try{if(await moveCastingOnce())clearInterval(castingTimer)}
+ catch(error){console.warn('Plant 2 relocation',error)}
+ finally{castingBusy=false;if(++castingAttempts>=4)clearInterval(castingTimer)}
+},4000);
+
 })();
