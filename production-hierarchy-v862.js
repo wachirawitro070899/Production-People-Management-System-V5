@@ -52,7 +52,8 @@
  function normalizePosition(value){return supervisorGroup(value)?.position||value}
  function leadershipMarkup(list,person,valueScope=window.PPMSOrganizationScope.current(),options={}){
   if(valueScope.division!=='Production Division')return '';const en=window.PPMSLanguage?.language==='en',selected=window.PPMSProductionLines?.selection(valueScope)||'all';
-  const groups=supervisorGroups.filter(group=>options.all||(options.group?group.id===options.group:selected==='all'||group.lines.includes(selected)));
+  const groups=supervisorGroups.filter(group=>valueScope.plant!=='โรง 2'||list.some(e=>supervisorGroup(e)?.id===group.id)).filter(group=>options.all||(options.group?group.id===options.group:selected==='all'||group.lines.includes(selected)));
+  if(!groups.length)return '';
   return '<div class="line-supervisor-slots" data-i18n-ignore>'+groups.map(group=>{
    const members=list.filter(e=>supervisorGroup(e)?.id===group.id);
    return '<section class="production-supervisor-top line-supervisor-slot" data-supervisor-group="'+group.id+'"><h4>'+esc(supervisorTitle(group.position))+'</h4><div class="'+(options.factory?'factory-people':'people')+'">'+(members.map(person).join('')||'<div class="line-supervisor-vacancy">'+(en?'Vacant — 1 person':'ว่าง — 1 คน')+'</div>')+'</div><small>'+(en?'Responsible for line'+(group.id==='12'?'s 1 and 2':' 3'):'รับผิดชอบไลน์ '+(group.id==='12'?'1 และ 2':'3'))+'</small>'+(members.length>1?'<p class="line-supervisor-conflict">'+(en?'One person per role. Remove extra assignments.':'ตำแหน่งละ 1 คน กรุณานำรายชื่อที่เกินออก')+'</p>':'')+(options.assign?'<button type="button" class="secondary compact no-print" data-assign-production-supervisor="'+group.id+'">'+(en?'Assign / change supervisor':'กำหนด / เปลี่ยน Supervisor')+'</button>':'')+'</section>';
@@ -66,6 +67,9 @@
   return {...source,positions:next,positionMap:{...source.positionMap,'Production Division':division}};
  }
  function chartMarkup(sections,supervisors,options={}){
+  if(options.factory&&options.scope?.plant==='โรง 2'){
+   sections=sections.filter(item=>!/class="factory-org-meta">\s*0 Employees</.test(item.html));
+  }
   const hasCasting=Boolean(options.castingSpecialists),castingOwned=hasCasting?sections.filter(item=>castingOwns(item.title)).sort((a,b)=>castingSectionIndex(a.title)-castingSectionIndex(b.title)):[];
   const hasHead=Boolean(options.heads),owned=hasHead?sections.filter(item=>headOwns(item.title)):[];
   const direct=sections.filter(item=>!reportsToSupervisor(item.title)&&!owned.includes(item)),production=sections.filter(item=>reportsToSupervisor(item.title)||owned.includes(item));
@@ -76,9 +80,11 @@
   const directContent='<div class="'+sectionClass+'">'+direct.filter(item=>!castingOwned.includes(item)).map(item=>item.html).join('')+'</div>'+casting;
   const head=hasHead?'<section class="production-head-branch" data-reports-to="Stamping Specialist"><div class="production-head-top"><h4>Stamping Specialist</h4><div class="'+peopleClass+'">'+options.heads+'</div><small>Bending · Stamping · Tapping · Tooling Maintenance</small></div><div class="'+sectionClass+' production-head-sections">'+owned.map(item=>item.html).join('')+'</div></section>':'';
   const remaining=production.filter(item=>!owned.includes(item)),content=hasHead?'<div class="production-supervised-content">'+head+(remaining.length?'<div class="'+sectionClass+' production-other-sections">'+remaining.map(item=>item.html).join('')+'</div>':'')+'</div>':'<div class="'+sectionClass+'">'+production.map(item=>item.html).join('')+'</div>';
-  return '<div class="production-reporting-tree'+(hasHead?' has-forming-tooling-head':'')+(hasCasting?' has-casting-specialist':'')+'">'+
+  const leaders=leadershipMarkup(options.supervisorRoster||scopedRoles(isSupervisor),options.personRenderer||(()=>supervisors),options.scope||window.PPMSOrganizationScope.current(),options);
+  const single=options.scope?.plant==='โรง 2'&&!(leaders||production.length||hasHead);
+  return '<div '+(single?'style="grid-template-columns:minmax(0,1fr);display:grid" ':'')+'class="production-reporting-tree'+(hasHead?' has-forming-tooling-head':'')+(hasCasting?' has-casting-specialist':'')+'">'+
    ((direct.length||hasCasting)?'<section class="production-reporting-branch production-direct-sections" data-reports-to="Manager"><div class="production-branch-heading"><small>'+direct.length+' แผนก</small></div>'+directContent+'</section>':'')+
-   '<section class="production-reporting-branch production-supervised-sections" data-reports-to="Line Supervisors">'+leadershipMarkup(options.supervisorRoster||scopedRoles(isSupervisor),options.personRenderer||(()=>supervisors),options.scope||window.PPMSOrganizationScope.current(),options)+content+'</section></div>';
+   (single?'':'<section class="production-reporting-branch production-supervised-sections" data-reports-to="Line Supervisors">'+leaders+content+'</section>')+'</div>';
  }
  function headJD(scope){
   const duties=[
