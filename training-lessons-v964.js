@@ -397,6 +397,54 @@
  }
  function printMarkup(deck){return '<!doctype html><html lang="th"><head><meta charset="utf-8"><title>'+esc(printTitle(deck))+'</title><style>'+PRINT_CSS+'</style></head><body>'+deck.pages.map((_,i)=>pageHtml(deck,i,{print:true})).join('')+'</body></html>';}
  let active=null,printPending=false;
+ async function downloadLesson(deck,status,button){
+  if(button.disabled)return;
+  button.disabled=true;
+  const frame=document.createElement('iframe');
+  frame.style.cssText='position:fixed;left:-15000px;top:0;width:297mm;height:210mm;border:0';
+  const snapshot=JSON.parse(JSON.stringify(deck));
+  const filename=printTitle(snapshot).replace(/[\\/:*?"<>|]/g,'-').slice(0,140);
+  const offer=(blob,ext)=>{
+   const url=URL.createObjectURL(blob),a=document.createElement('a');
+   a.href=url;a.download=filename+ext;a.textContent='คลิกเพื่อบันทึก '+ext;
+   a.style.cssText='color:inherit;text-decoration:underline;margin:0 8px';
+   status.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(url);a.remove()},300000);
+  };
+  try{
+   if(!window.jspdf?.jsPDF||!window.html2canvas)throw Error('ตัวสร้าง PDF ยังไม่พร้อม');
+   const pdf=new window.jspdf.jsPDF({orientation:'landscape',unit:'mm',format:'a4',compress:true});
+   document.body.append(frame);
+   const doc=frame.contentDocument;
+   doc.open();doc.write('<!doctype html><html lang="th"><head><meta charset="utf-8"><style>'+PRINT_CSS+'</style></head><body></body></html>');doc.close();
+   for(let i=0;i<snapshot.pages.length;i++){
+    status.textContent='กำลังสร้าง PDF '+(i+1)+' / '+snapshot.pages.length;
+    doc.body.innerHTML=pageHtml(snapshot,i,{print:true});
+    const page=doc.querySelector('.tl-paper');
+    const qr=page.querySelector?.('[data-tl-exam-qr]');
+    if(qr){
+     try{
+      if(!window.QRCode)throw Error();
+      new window.QRCode(qr,{text:qr.dataset.tlExamQr,width:210,height:210,correctLevel:window.QRCode.CorrectLevel.M});
+      const canvas=qr.querySelector('canvas');
+      if(canvas){const img=doc.createElement('img');img.width=img.height=210;img.src=canvas.toDataURL();qr.replaceChildren(img)}
+     }catch{qr.textContent=qr.dataset.tlExamQr;qr.style.overflowWrap='anywhere'}
+    }
+    await doc.fonts?.ready;
+    await Promise.all(Array.from(doc.images,img=>img.decode?.()));
+    const canvas=await window.html2canvas(page,{scale:1.5,backgroundColor:'#fff',logging:false,scrollY:0,scrollX:0});
+    if(!canvas.width||!canvas.height)throw Error('สร้างหน้า '+(i+1)+' ไม่สำเร็จ');
+    if(i)pdf.addPage('a4','landscape');
+    pdf.addImage(canvas.toDataURL('image/jpeg',.92),'JPEG',0,0,297,210);
+    canvas.width=canvas.height=0;
+   }
+   const file=pdf.output('blob');
+   status.textContent='PDF พร้อมแล้ว หากยังไม่ดาวน์โหลด ';
+   offer(file,'.pdf');
+  }catch(error){
+   status.textContent='สร้าง PDF ไม่สำเร็จ ('+error.message+') เปิดไฟล์ HTML แล้วพิมพ์เป็น PDF ได้ ';
+   offer(new Blob([printMarkup(snapshot)],{type:'text/html;charset=utf-8'}),'.html');
+  }finally{frame.remove();button.disabled=false}
+ }
  async function printDeck(deck,status){
   if(printPending){status.textContent='กรุณาปิดหน้าพิมพ์เดิมก่อนเปิดอีกครั้ง';return;}
   printPending=true;
@@ -424,13 +472,14 @@
  }
  function open(input,trigger=document.activeElement){
   if(active&&active.close()===false)return active;const deck=input.preparedDeck?JSON.parse(JSON.stringify(input.preparedDeck)):build(input),overlay=document.createElement('div');overlay.className='training-lessons-overlay';overlay.setAttribute('role','dialog');overlay.setAttribute('aria-modal','true');overlay.setAttribute('aria-labelledby','trainingLessonTitle');overlay.setAttribute('data-i18n-ignore','');
-  overlay.innerHTML='<section class="tl-shell"><header class="tl-toolbar"><div><small>TRAINING CLASSROOM · '+esc(deck.source.quarter)+' / '+esc(deck.source.year)+'</small><h1 id="trainingLessonTitle">'+esc(deck.source.topic)+'</h1></div><div class="tl-toolbar-actions"><button class="tl-button" type="button" data-tl-fullscreen>เต็มจอ</button><button class="tl-button" type="button" data-tl-print>พิมพ์ / PDF</button><button class="tl-button tl-close" type="button" data-tl-close aria-label="ปิดสไลด์อบรม">ปิด ×</button></div></header><div class="tl-workspace"><nav class="tl-toc" aria-label="เลือกหน้าสไลด์">'+deck.pages.map((page,i)=>'<button type="button" data-tl-go="'+i+'"><span>'+String(i+1).padStart(2,'0')+'</span><b>'+esc(page.kicker)+'</b></button>').join('')+'</nav><div class="tl-stage" tabindex="0" aria-label="พื้นที่สไลด์อบรม"></div></div><footer class="tl-controls"><button type="button" class="tl-button" data-tl-prev>← ก่อนหน้า</button><div><p data-tl-counter role="status" aria-live="polite"></p><div class="tl-progress"><i></i></div></div><button type="button" class="tl-button tl-primary" data-tl-next>ถัดไป →</button></footer><div class="tl-detail-row"><span>สื่อสรุปสำหรับสอนร่วมกับ WI / Q-Point ของสถานี</span><details><summary>รายละเอียดจากแผน / แหล่งอ้างอิง</summary><p>'+esc(deck.source.detail)+'</p>'+deck.references.map(ref=>'<a href="'+ref.url+'" target="_blank" rel="noopener noreferrer">'+esc(ref.label)+'</a>').join('')+'</details><span data-tl-status role="status"></span></div></section>';
+  overlay.innerHTML='<section class="tl-shell"><header class="tl-toolbar"><div><small>TRAINING CLASSROOM · '+esc(deck.source.quarter)+' / '+esc(deck.source.year)+'</small><h1 id="trainingLessonTitle">'+esc(deck.source.topic)+'</h1></div><div class="tl-toolbar-actions"><button class="tl-button" type="button" data-tl-fullscreen>เต็มจอ</button><button class="tl-button" type="button" data-tl-download>ดาวน์โหลด PDF</button><button class="tl-button" type="button" data-tl-print>พิมพ์ / PDF</button><button class="tl-button tl-close" type="button" data-tl-close aria-label="ปิดสไลด์อบรม">ปิด ×</button></div></header><div class="tl-workspace"><nav class="tl-toc" aria-label="เลือกหน้าสไลด์">'+deck.pages.map((page,i)=>'<button type="button" data-tl-go="'+i+'"><span>'+String(i+1).padStart(2,'0')+'</span><b>'+esc(page.kicker)+'</b></button>').join('')+'</nav><div class="tl-stage" tabindex="0" aria-label="พื้นที่สไลด์อบรม"></div></div><footer class="tl-controls"><button type="button" class="tl-button" data-tl-prev>← ก่อนหน้า</button><div><p data-tl-counter role="status" aria-live="polite"></p><div class="tl-progress"><i></i></div></div><button type="button" class="tl-button tl-primary" data-tl-next>ถัดไป →</button></footer><div class="tl-detail-row"><span>สื่อสรุปสำหรับสอนร่วมกับ WI / Q-Point ของสถานี</span><details><summary>รายละเอียดจากแผน / แหล่งอ้างอิง</summary><p>'+esc(deck.source.detail)+'</p>'+deck.references.map(ref=>'<a href="'+ref.url+'" target="_blank" rel="noopener noreferrer">'+esc(ref.label)+'</a>').join('')+'</details><span data-tl-status role="status"></span></div></section>';
   let index=0,answers=false,lessonEditor=null;const stage=overlay.querySelector('.tl-stage'),prev=overlay.querySelector('[data-tl-prev]'),next=overlay.querySelector('[data-tl-next]');
   const render=()=>{stage.innerHTML=pageHtml(deck,index,{answers});stage.scrollTop=0;const qr=stage.querySelector('[data-tl-exam-qr]');if(qr&&window.QRCode)try{new QRCode(qr,{text:qr.dataset.tlExamQr,width:210,height:210,correctLevel:QRCode.CorrectLevel.M})}catch(error){qr.textContent='สร้าง QR ไม่สำเร็จ กรุณาเปิดหน้าสอบจากลิงก์: '+qr.dataset.tlExamQr}prev.disabled=index===0;next.disabled=index===deck.pages.length-1;overlay.querySelector('[data-tl-counter]').textContent='หน้า '+(index+1)+' / '+deck.pages.length+' · '+deck.pages[index].kicker;overlay.querySelector('.tl-progress i').style.width=((index+1)/deck.pages.length*100)+'%';overlay.querySelectorAll('[data-tl-go]').forEach(button=>{const chosen=Number(button.dataset.tlGo)===index;button.querySelector('b').textContent=deck.pages[Number(button.dataset.tlGo)].kicker;button.classList.toggle('active',chosen);if(chosen)button.setAttribute('aria-current','step');else button.removeAttribute('aria-current');});const answer=stage.querySelector('[data-tl-answers]');if(answer)answer.onclick=()=>{answers=!answers;render();stage.querySelector('[data-tl-answers]').focus();};lessonEditor?.onRender();};
   const go=value=>{index=Math.max(0,Math.min(deck.pages.length-1,value));answers=false;render();};
   const close=()=>{if(lessonEditor?.beforeClose()===false)return false;lessonEditor?.destroy();document.removeEventListener('keydown',keyboard,true);if(document.fullscreenElement===overlay)document.exitFullscreen?.().catch(()=>{});overlay.remove();document.body.classList.remove('training-lessons-active');if(trigger?.isConnected)trigger.focus();if(active?.overlay===overlay)active=null;return true;};
   const keyboard=event=>{if(document.querySelector('.tl-files-overlay'))return;if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();close();return;}if(event.key==='Tab'){const controls=[...overlay.querySelectorAll('button:not([disabled]),input:not([disabled]),textarea:not([disabled]),select:not([disabled]),summary,a[href],.tl-stage')].filter(el=>!el.closest('[hidden]')&&!(el.closest('details:not([open])')&&!el.matches('summary'))&&getComputedStyle(el).display!=='none');const first=controls[0],last=controls.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}return;}if(/INPUT|TEXTAREA|SELECT/.test(event.target.tagName))return;if(['ArrowRight','PageDown','ArrowLeft','PageUp','Home','End'].includes(event.key)){event.preventDefault();event.stopImmediatePropagation();go(event.key==='Home'?0:event.key==='End'?deck.pages.length-1:index+(['ArrowRight','PageDown'].includes(event.key)?1:-1));}};
   overlay.querySelector('[data-tl-close]').onclick=close;overlay.onclick=event=>{if(event.target===overlay)close();};prev.onclick=()=>go(index-1);next.onclick=()=>go(index+1);overlay.querySelectorAll('[data-tl-go]').forEach(button=>button.onclick=()=>go(Number(button.dataset.tlGo)));
+  overlay.querySelector('[data-tl-download]').onclick=event=>void downloadLesson(deck,overlay.querySelector('[data-tl-status]'),event.currentTarget);
   overlay.querySelector('[data-tl-print]').onclick=()=>void printDeck(deck,overlay.querySelector('[data-tl-status]'));
   overlay.querySelector('[data-tl-fullscreen]').onclick=async()=>{try{if(document.fullscreenElement===overlay)await document.exitFullscreen();else if(overlay.requestFullscreen)await overlay.requestFullscreen();else overlay.querySelector('[data-tl-status]').textContent='ใช้โหมดเต็มหน้าต่างนี้ได้ทันที';}catch{overlay.querySelector('[data-tl-status]').textContent='เบราว์เซอร์ไม่อนุญาตโหมดเต็มจอ';}};
   let touch=null;stage.addEventListener('pointerdown',event=>{if(event.pointerType==='touch'&&!event.target.closest('button,a,summary'))touch={x:event.clientX,y:event.clientY};});stage.addEventListener('pointerup',event=>{if(!touch)return;const dx=event.clientX-touch.x,dy=event.clientY-touch.y;touch=null;if(Math.abs(dx)>75&&Math.abs(dy)<60)go(index+(dx<0?1:-1));});
