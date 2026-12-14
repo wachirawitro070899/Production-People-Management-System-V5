@@ -67,7 +67,14 @@
   return {...source,positions:next,positionMap:{...source.positionMap,'Production Division':division}};
  }
  function chartMarkup(sections,supervisors,options={}){
-  if(options.factory&&options.scope?.plant==='โรง 2'){
+  let sharedManager='';
+  if(options.factory&&options.scope?.plant==='โรง 2'&&options.scope.division==='Production Division'){
+   const roster=JSON.parse(localStorage.getItem('ppms_v3_employees')||'[]');
+   const active=Array.isArray(roster)?roster.filter(e=>e&&e.employmentStatus!=='resigned'&&/manager/i.test(e.position||'')):[];
+   const managersAt=plant=>window.PPMSOrganizationScope.employees(active,{division:options.scope.division,plant});
+   const shared=managersAt('โรง 1');
+   if(shared.length&&options.personRenderer)sharedManager='<div class="factory-manager"><div class="factory-people">'+shared.map(e=>options.personRenderer(e)).join('')+'</div></div>';
+
    sections=sections.filter(item=>!/class="factory-org-meta">\s*0 Employees</.test(item.html));
   }
   const hasCasting=Boolean(options.castingSpecialists),castingOwned=hasCasting?sections.filter(item=>castingOwns(item.title)).sort((a,b)=>castingSectionIndex(a.title)-castingSectionIndex(b.title)):[];
@@ -82,7 +89,7 @@
   const remaining=production.filter(item=>!owned.includes(item)),content=hasHead?'<div class="production-supervised-content">'+head+(remaining.length?'<div class="'+sectionClass+' production-other-sections">'+remaining.map(item=>item.html).join('')+'</div>':'')+'</div>':'<div class="'+sectionClass+'">'+production.map(item=>item.html).join('')+'</div>';
   const leaders=leadershipMarkup(options.supervisorRoster||scopedRoles(isSupervisor),options.personRenderer||(()=>supervisors),options.scope||window.PPMSOrganizationScope.current(),options);
   const single=options.scope?.plant==='โรง 2'&&!(leaders||production.length||hasHead);
-  return '<div '+(single?'style="grid-template-columns:minmax(0,1fr);display:grid" ':'')+'class="production-reporting-tree'+(hasHead?' has-forming-tooling-head':'')+(hasCasting?' has-casting-specialist':'')+'">'+
+  return sharedManager+'<div '+(single?'style="grid-template-columns:minmax(0,1fr);display:grid" ':'')+'class="production-reporting-tree'+(hasHead?' has-forming-tooling-head':'')+(hasCasting?' has-casting-specialist':'')+'">'+
    ((direct.length||hasCasting)?'<section class="production-reporting-branch production-direct-sections" data-reports-to="Manager"><div class="production-branch-heading"><small>'+direct.length+' แผนก</small></div>'+directContent+'</section>':'')+
    (single?'':'<section class="production-reporting-branch production-supervised-sections" data-reports-to="Line Supervisors">'+leaders+content+'</section>')+'</div>';
  }
