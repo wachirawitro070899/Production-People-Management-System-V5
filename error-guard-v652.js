@@ -1,6 +1,6 @@
 (()=>{
 'use strict';
-if(window.ppmsErrorGuard?.version==='873')return;
+if(window.ppmsErrorGuard?.version==='1222')return;
 const LOG_KEY='ppms_error_log_v652';
 let lastMessage='',lastAt=0;
 // Large PPMS caches and pending edits use IndexedDB when Web Storage is full.
@@ -14,7 +14,7 @@ const storageUnavailable=error=>isQuotaError(error)||error?.name==='SecurityErro
 const MARKER='__ppms_indexeddb_v873__',LARGE_VALUE=256*1024;
 let localStore=null,db=null,ready=null,clearedBeforeReady=false,io=Promise.resolve();
 try{localStore=window.localStorage}catch(_){}
-const persistent=(storage,key)=>storage===localStore&&key.startsWith('ppms_v3_');
+const persistent=(storage,key)=>storage===localStore&&/^ppms_(?:v3_|training_|exam_plan_details_|new_employee_training|machine_skill_topics_cache|employee_import_pending|v621_exam_outbox|organization_reporting_outbox|organization_section_outbox|position_slots_outbox|production_lines_outbox)/.test(key);
 const nativeValue=key=>{try{return nativeStorageGetItem.call(localStore,key)}catch(_){return null}};
 const unsavedKeys=()=>localStore?[...memory(localStore).keys()].filter(key=>!durableKeys.has(key)):[];
 function refreshStorageNotice(){if(!unsavedKeys().length)document.getElementById('ppmsStorageNotice')?.remove()}
@@ -27,16 +27,16 @@ try{
  if(localStore&&window.indexedDB)ready=new Promise(resolve=>{
   let done=false;
   const finish=value=>{if(done)return;done=true;clearTimeout(timer);resolve(value)};
-  const timer=setTimeout(()=>finish(false),4000);
+  const timer=setTimeout(()=>finish(false),15000);
   const request=window.indexedDB.open('ppms-device-storage-v873',1);
   request.onupgradeneeded=()=>request.result.createObjectStore('values',{keyPath:'key'});
   request.onerror=request.onblocked=()=>finish(false);
   request.onsuccess=()=>{
-   if(done){request.result.close();return}
+   // A busy browser can finish opening after the initial wait.
+   const late=done;
    db=request.result;db.onversionchange=()=>{db.close();db=null};
    const tx=db.transaction('values','readonly'),read=tx.objectStore('values').getAll();
    read.onsuccess=()=>{
-    if(done)return;
     for(const entry of read.result||[]){
      if(clearedBeforeReady||!persistent(localStore,entry.key)||touchedKeys.has(entry.key))continue;
      const current=nativeValue(entry.key);
@@ -45,7 +45,7 @@ try{
      memory(localStore).set(entry.key,entry.value);durableKeys.add(entry.key);
     }
    };
-   tx.oncomplete=()=>finish(true);tx.onerror=tx.onabort=()=>{db.close();db=null;finish(false)};
+   tx.oncomplete=()=>{finish(true);if(late){ready=Promise.resolve(true);window.ppmsErrorGuard?.retryStorage()}};tx.onerror=tx.onabort=()=>{db.close();db=null;finish(false)};
   };
  });
 }catch(_){ready=null}
@@ -53,7 +53,7 @@ function enqueue(key,value,remove=false){
  if(!ready)return;
  const baseValue=nativeValue(key);
  io=io.then(async()=>{
-  if(!await ready||!db)throw Error('Device storage unavailable');
+  await ready;if(!db)throw Error('Device storage unavailable');
   if(remove){await transaction(store=>store.delete(key));return}
   if(memory(localStore).get(key)!==value)return;
   await transaction(store=>store.put({key,value,baseValue}));
@@ -76,17 +76,20 @@ Storage.prototype.clear=function(){
  try{nativeStorageClear.call(this)}catch(error){if(!storageUnavailable(error))throw error}refreshStorageNotice();
 };
 Storage.prototype.setItem=function(key,value){
- const k=String(key),v=String(value),map=memory(this),canPersist=persistent(this,k);
+ const k=String(key),v=String(value),map=memory(this),canPersist=persistent(this,k),needsDelete=canPersist&&(!db||map.has(k)||nativeValue(k)===MARKER);
+ 
  if(canPersist&&map.get(k)===v&&durableKeys.has(k))return;
+ if(canPersist&&db&&!map.has(k)&&nativeValue(k)===v&&v.length<=LARGE_VALUE)return;
  if(canPersist){touchedKeys.add(k);durableKeys.delete(k)}
+ 
  // This automatic snapshot duplicates all photos, exam questions and attendance.
  // The individual records/outboxes below remain intact and are the recovery source.
  if(k==='ppms_v3_auto_backup'&&v.length>LARGE_VALUE){clearDisposableCaches(this);return}
- if(canPersist&&ready&&v.length>LARGE_VALUE){map.set(k,v);enqueue(k,v);return}
- try{nativeStorageSetItem.call(this,k,v);map.delete(k);if(canPersist&&ready)enqueue(k,null,true);refreshStorageNotice();return}catch(error){
+ if(canPersist&&ready&&v.length>LARGE_VALUE&&(db||nativeValue(k)===MARKER)){map.set(k,v);enqueue(k,v);return}
+ try{nativeStorageSetItem.call(this,k,v);map.delete(k);if(needsDelete&&ready)enqueue(k,null,true);refreshStorageNotice();return}catch(error){
   if(!storageUnavailable(error))throw error;
   clearDisposableCaches(this);
-  try{nativeStorageSetItem.call(this,k,v);map.delete(k);if(canPersist&&ready)enqueue(k,null,true);refreshStorageNotice();return}catch(second){
+  try{nativeStorageSetItem.call(this,k,v);map.delete(k);if(needsDelete&&ready)enqueue(k,null,true);refreshStorageNotice();return}catch(second){
    if(!storageUnavailable(second))throw second;
    // Never delete attendance, attachments or pending edits to make room.
    map.set(k,v);if(canPersist&&ready)enqueue(k,v);else storageNotice();
@@ -96,7 +99,10 @@ Storage.prototype.setItem=function(key,value){
 function storageNotice(){
  if(!document.body){document.addEventListener('DOMContentLoaded',()=>{if(unsavedKeys().length)storageNotice()},{once:true});return}
  if(document.getElementById('ppmsStorageNotice'))return;
- const bar=document.createElement('div');bar.id='ppmsStorageNotice';bar.setAttribute('role','status');bar.style.cssText='position:relative;z-index:100001;margin:8px 12px;background:#92400e;color:white;padding:12px;border-radius:9px;font:13px system-ui';bar.textContent='ยังเก็บข้อมูลในเครื่องไม่ได้ กรุณารอให้บันทึกขึ้นระบบสำเร็จก่อนปิดหรือรีเฟรช';document.body.prepend(bar);
+ const bar=document.createElement('div');bar.id='ppmsStorageNotice';bar.setAttribute('role','status');bar.style.cssText='position:relative;z-index:100001;margin:8px 12px;background:#92400e;color:white;padding:12px;border-radius:9px;font:13px system-ui';bar.textContent='ยังเก็บข้อมูลในเครื่องไม่ได้ กรุณารอให้บันทึกขึ้นระบบสำเร็จก่อนปิดหรือรีเฟรช';const retry=document.createElement('button');
+ retry.type='button';retry.textContent='ลองบันทึกอีกครั้ง';retry.style.marginLeft='12px';
+ retry.onclick=async()=>{retry.disabled=true;try{window.ppmsErrorGuard.retryStorage();await window.ppmsErrorGuard.flushStorage()}finally{retry.disabled=false}};
+ bar.append(retry);document.body.prepend(bar);
 }
 const messageOf=value=>String(value&&((value.message)||(value.code))||value||'Unknown error').replace(/^Error:\s*/,'').slice(0,300);
 const transient=value=>/network|offline|disconnected|timeout|timed out|failed to fetch|load failed|abort|cancel|firebase.*unavailable|database\/network-error|permission_denied|quota.*exceeded/i.test(messageOf(value));
@@ -116,6 +122,6 @@ window.addEventListener('error',event=>{
  const source=String(event.filename||'');if(source.startsWith('chrome-extension://')){event.stopImmediatePropagation();return}const reason=event.error||event.message||'Resource load error';remember('javascript',reason);event.stopImmediatePropagation();if(!transient(reason))notify(reason)
 },true);
 window.addEventListener('online',()=>{const bar=document.getElementById('ppmsErrorGuard');if(bar)bar.remove()});
-window.ppmsErrorGuard={version:'873',ready,logs:()=>{try{return JSON.parse(localStorage.getItem(LOG_KEY)||'[]')}catch(_){return[]}},clear:()=>localStorage.removeItem(LOG_KEY),pendingStorageKeys:unsavedKeys,retryStorage:()=>{for(const [key,value]of [...memory(localStorage)])if(!durableKeys.has(key))localStorage.setItem(key,value);refreshStorageNotice();return !unsavedKeys().length},flushStorage:async(keys=null)=>{if(ready)await ready;await io;refreshStorageNotice();return !(keys?unsavedKeys().filter(key=>keys.includes(key)):unsavedKeys()).length}};
+window.ppmsErrorGuard={version:'1222',ready,logs:()=>{try{return JSON.parse(localStorage.getItem(LOG_KEY)||'[]')}catch(_){return[]}},clear:()=>localStorage.removeItem(LOG_KEY),pendingStorageKeys:unsavedKeys,retryStorage:()=>{for(const [key,value]of [...memory(localStorage)])if(!durableKeys.has(key))localStorage.setItem(key,value);refreshStorageNotice();return !unsavedKeys().length},flushStorage:async(keys=null)=>{if(ready)await ready;const queued=io;await queued;if(io!==queued)await io;refreshStorageNotice();return !(keys?unsavedKeys().filter(key=>keys.includes(key)):unsavedKeys()).length}};
 window.addEventListener('online',()=>window.ppmsErrorGuard.retryStorage());
 })();
