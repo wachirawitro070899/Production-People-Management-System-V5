@@ -302,7 +302,7 @@
     const { source, people, ids, deleted, records } = snapshot;
     const results = new Map();
     for (const r of records) {
-      if(item&&!topicMatch(r,ctx,q,item))continue;
+      if(item&&(!topicMatch(r,ctx,q,item)||r.total&&Number(r.answeredCount)!==Number(r.total)))continue;
       if (deleted.has(r.recordKey||r.examRecordKey)) continue;
       if (r.machineType && r.machineType !== ctx.machineType) continue;
       if (r.deleted || r.forcedExit === true || !ids.has(String(r.employeeId)) || (r.examType || 'quarterly') !== 'quarterly' || r.quarter !== q || (ctx.machineType && (r.machineType||r.trainingPlan?.machineType)!==ctx.machineType)) continue;
@@ -513,6 +513,7 @@
       host.querySelectorAll('[data-plan-slides]').forEach(button => { button.onclick = () => { const q=button.dataset.quarter,quarter=plan[q],item=trainingItems(quarter.training)[Number(button.dataset.planSlides)];window.PPMSTrainingLessons?.open({ctx,q,quarter,item},button); }; });
       host.querySelectorAll('[data-plan-materials]').forEach(button=>{button.onclick=()=>{const q=button.dataset.quarter,quarter=plan[q],item=trainingItems(quarter.training)[Number(button.dataset.planMaterials)];window.PPMSTrainingLessonFiles?.open({ctx,q,quarter,item},button);};});
       host.querySelectorAll('[data-plan-signature]').forEach(button=>{button.onclick=()=>{const q=button.dataset.quarter,quarter=plan[q],item=trainingItems(quarter.training)[Number(button.dataset.planSignature)];window.PPMSTrainingSignatureForm?.open({ctx,q,quarter,item},button);};});
+      refreshEvidenceButtons(host,ctx,plan);
       host.querySelectorAll('[data-plan-evidence]').forEach(button => { button.onclick = () => openTrainingTopic(ctx, button.dataset.quarter, plan[button.dataset.quarter], Number(button.dataset.planEvidence),true); });
       const machinePicker=host.querySelector('[data-plan-machine-type]');
       if(machinePicker)machinePicker.onchange=()=>{window.PPMSSkillCatalog.selectType(ctx.section,machinePicker.value);window.dispatchEvent(new Event('ppms-work-type-changed'));enhance();};
@@ -689,6 +690,17 @@
     }).join('')+'</tbody></table></div>';
   }
 
+  function refreshEvidenceButtons(host,ctx,plan){
+    if(!isAdmin())return;
+    const snap=examProgressSnapshot(ctx);
+    for(const button of host.querySelectorAll('[data-plan-evidence]')){
+      const q=button.dataset.quarter,item=trainingItems(plan[q]?.training||'')[Number(button.dataset.planEvidence)];
+      const count=item?examProgress(ctx,q,snap,item).results.size:0;
+      button.disabled=!count;
+      const title=count?'บันทึกอบรม / หลักฐาน · '+count+' คน':'รอส่งข้อสอบ QR';
+      if(button.textContent!==title)button.textContent=title;
+    }
+  }
   function topicMatch(r,ctx,q,item){
     if(!r||r.deleted||r.forcedExit||r.trainingTopicIndex==null||Number(r.trainingTopicIndex)!==Number(item.index))return false;
     const plan=r.trainingPlan||{},topic=plan.topics?.find(t=>Number(t.index)===Number(item.index));
@@ -1010,6 +1022,7 @@
   window.addEventListener('ppms-quarterly-exams-changed',()=>{
     const host=document.getElementById('examPlanDetailsV592'),ctx=host?.__trainingContext,plan=host?.__trainingPlan;
     if(!ctx||!plan)return;
+    refreshEvidenceButtons(host,ctx,plan);
     const snapshot = examProgressSnapshot(ctx);
     for(const q of QUARTERS){const quarter=plan[q]||defaults(ctx.section,false,ctx.machineType)[q],node=host.querySelector('[data-quarter-progress="'+q+'"]'),html=quarterProgress(ctx,q,quarter,snapshot);if(node&&node.outerHTML!==html)node.outerHTML=html;for(const item of trainingItems(quarter.training)){const badge=host.querySelector('[data-training-quarter="'+q+'"] [data-training-topic-status="'+item.index+'"]'),next=topicBadge(ctx,q,item);if(badge&&badge.outerHTML!==next)badge.outerHTML=next;}}
   });
