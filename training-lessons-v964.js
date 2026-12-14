@@ -483,7 +483,20 @@
   overlay.querySelector('[data-tl-print]').onclick=()=>void printDeck(deck,overlay.querySelector('[data-tl-status]'));
   overlay.querySelector('[data-tl-fullscreen]').onclick=async()=>{try{if(document.fullscreenElement===overlay)await document.exitFullscreen();else if(overlay.requestFullscreen)await overlay.requestFullscreen();else overlay.querySelector('[data-tl-status]').textContent='ใช้โหมดเต็มหน้าต่างนี้ได้ทันที';}catch{overlay.querySelector('[data-tl-status]').textContent='เบราว์เซอร์ไม่อนุญาตโหมดเต็มจอ';}};
   let touch=null;stage.addEventListener('pointerdown',event=>{if(event.pointerType==='touch'&&!event.target.closest('button,a,summary'))touch={x:event.clientX,y:event.clientY};});stage.addEventListener('pointerup',event=>{if(!touch)return;const dx=event.clientX-touch.x,dy=event.clientY-touch.y;touch=null;if(Math.abs(dx)>75&&Math.abs(dy)<60)go(index+(dx<0?1:-1));});
-  document.body.append(overlay);document.body.classList.add('training-lessons-active');document.addEventListener('keydown',keyboard,true);active={overlay,deck,close,go};render();lessonEditor=window.PPMSTrainingLessonEditor?.mount({deck,input,overlay,render,getIndex:()=>index})||null;if(window.PPMSTrainingLessonFiles&&!input.preparedDeck){const materials=document.createElement('button');materials.type='button';materials.className='tl-button';materials.textContent='ไฟล์สไลด์ / อัปโหลด';materials.onclick=()=>window.PPMSTrainingLessonFiles.open(input,materials);overlay.querySelector('.tl-toolbar-actions').prepend(materials);}overlay.querySelector('[data-tl-close]').focus();return active;
+  document.body.append(overlay);document.body.classList.add('training-lessons-active');document.addEventListener('keydown',keyboard,true);active={overlay,deck,close,go};render();lessonEditor=window.PPMSTrainingLessonEditor?.mount({deck,input,overlay,render,getIndex:()=>index})||null;if(window.PPMSTrainingLessonFiles&&!input.preparedDeck){const materials=document.createElement('button');materials.type='button';materials.className='tl-button';materials.textContent='ไฟล์สไลด์ / อัปโหลด';materials.onclick=()=>window.PPMSTrainingLessonFiles.open(input,materials);overlay.querySelector('.tl-toolbar-actions').prepend(materials);}if(/^Q[1-4]$/.test(input.q)&&window.PPMSTrainingPlanService?.isAdmin()&&input.item){
+    const link=document.createElement('button');link.type='button';link.className='tl-button tl-primary';link.disabled=true;
+    const {ctx,q,quarter,item}=input;
+    const refresh=async()=>{
+     if(!overlay.isConnected)return;
+     try{const people=await window.PPMSTrainingPlanService.topicCandidates(ctx,q,item);
+      link.disabled=!people.length;link.textContent=people.length?'บันทึกอบรม • สอบแล้ว '+people.length+' คน':'รอผลสอบ QR';
+     }catch{link.disabled=true;link.textContent='กำลังตรวจสอบผลสอบ'}
+    };
+    link.onclick=()=>{if(close()!==false)window.PPMSTrainingPlanService.openTrainingTopic(ctx,q,quarter,item.index,true)};
+    link.textContent='ตรวจผลสอบ QR';overlay.querySelector('[data-tl-print]').before(link);
+    void refresh();const timer=setInterval(()=>{if(!overlay.isConnected)clearInterval(timer);else if(!document.hidden)void refresh()},12000);
+   }
+   overlay.querySelector('[data-tl-close]').focus();return active;
  }
  window.PPMSTrainingLessons={build,open,printMarkup,sectionContext,category,close:()=>active?.close()};
 })();
