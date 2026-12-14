@@ -1728,11 +1728,12 @@ function orgFixedLeadershipLevels(list){
  return levels?`<div class="org-fixed-leadership">${levels}</div>`:'';
 }
 function orgDepartmentLevels(list,section,sortingGroup='',byLine=false){
- const vacancyAPI=window.PPMSProductionHierarchy,vacancies=typeof current!=='undefined'&&current==='ngDashboard'?[]:(vacancyAPI?.positionVacancies?.(sortingGroup||section,organizationScope())||[]);
+ const hideVacant=organizationScope().division==='Production Division'&&organizationScope().plant==='โรง 2';
+ const vacancyAPI=window.PPMSProductionHierarchy,vacancies=hideVacant||typeof current!=='undefined'&&current==='ngDashboard'?[]:(vacancyAPI?.positionVacancies?.(sortingGroup||section,organizationScope())||[]);
  const order=byLine?['manager','head','engineer','supervisor','specialist','leader','technician','other','operator']:['manager','head','supervisor','specialist','leader','engineer','technician','other','operator'];
  return order.map(r=>{
   const group=list.filter(e=>rank(e.position)===r).sort(orgSeniorityCompare),slots=vacancies.filter(target=>rank(target.position)===r).map(target=>vacancyAPI.positionVacancyMarkup(target)).join('');
-  if(r==='specialist'&&!group.length&&!slots&&window.PPMSProductionHierarchy?.hasSpecialist(section,organizationScope().division))return `<div class="level rank-level-specialist"><h4>Specialist</h4><div class="people">${window.PPMSProductionHierarchy.specialistVacancyMarkup()}</div></div>`;
+  if(!hideVacant&&r==='specialist'&&!group.length&&!slots&&window.PPMSProductionHierarchy?.hasSpecialist(section,organizationScope().division))return `<div class="level rank-level-specialist"><h4>Specialist</h4><div class="people">${window.PPMSProductionHierarchy.specialistVacancyMarkup()}</div></div>`;
   return group.length||slots?`<div class="level rank-level-${r}"><h4>${levelName(r)}</h4><div class="people">${group.map(e=>person(e,true)).join('')}${slots}</div></div>`:'';
  }).join('')||'<div class="empty">ไม่มีข้อมูลพนักงาน</div>';
 }
@@ -1753,7 +1754,15 @@ function lineOrganizationPage(){
 }
 function dashboard(historyPage=false,byLine=false){
  const chartEmployees=historyPage?employees:(window.PPMSProductionLines?.filter(employees,organizationScope())||employees);
+ const scopeForChart=organizationScope(),plantTwo=!historyPage&&scopeForChart.division==='Production Division'&&scopeForChart.plant==='โรง 2';
  const managers=chartEmployees.filter(e=>rank(e.position)==='manager');
+ if(plantTwo&&isAdmin){
+  const shared=(organizationRenderMaster?.employees||employees).filter(e=>{
+   if(rank(e.position)!=='manager'||deletedEmployeeIds.has(String(e.id))||e.employmentStatus==='resigned')return false;
+   const x=employeeOrganization(e);return x.division==='Production Division'&&x.plant==='โรง 1';
+  });
+  for(const e of shared)if(!managers.some(m=>String(m.id)===String(e.id)))managers.push(e);
+ }
  const managerTop=managers.length?`<div class="division-manager-top"><div class="people">${managers.map(e=>person(e,true)).join('')}</div><div class="manager-line"></div><h4 class="manager-pill">Manager</h4><div class="manager-line manager-line-bottom"></div></div>`:'';
  const today=thaiDateKey(),production=organizationScope().division==='Production Division',hierarchy=window.PPMSProductionHierarchy;
  const supervisors=production&&hierarchy?chartEmployees.filter(e=>hierarchy.isSupervisor(e.position)).sort(orgSeniorityCompare):[];
@@ -1761,15 +1770,16 @@ function dashboard(historyPage=false,byLine=false){
  const sectionMarkup=(d,list)=>`<section class="division-section" data-org-section="${esc(d.title)}"><div class="division-section-head"><h3>${esc(d.title)}</h3><small>${list.length} Employees</small></div>${orgDepartmentLevels(list,d.section,d.sortingGroup,true)}</section>`;
  const sectionCards=descriptors.filter(d=>historyPage||window.PPMSProductionLines?.visibleSection(d.section,chartEmployees,organizationScope())!==false).map(d=>{
   const list=orgEmployeesForDescriptor(d,chartEmployees).filter(e=>!production||(!hierarchy?.isHead(e.position)&&!hierarchy?.isCastingSpecialist(e.position)));
+  if(plantTwo&&!list.length)return null;
   return {...d,html:`<section class="division-section ${d.sortingGroup?'division-sorting-split':''}" data-org-section="${esc(d.title)}"><div class="division-section-head"><h3>${esc(d.title)}</h3><small>${list.length} Employees</small></div>${!historyPage&&isAdmin?`<button type="button" class="secondary position-slot-add no-print" data-org-add-slot data-section="${esc(d.sortingGroup||d.section)}">+ เพิ่มตำแหน่งว่าง</button>`:''}${orgDepartmentLevels(list,d.section,d.sortingGroup)}</section>`};
- });
+ }).filter(Boolean);
  const chart=production&&hierarchy?hierarchy.chartMarkup(sectionCards,supervisors.map(e=>person(e,true)).join(''),{assign:isAdmin&&window.PPMSAccess?.canEdit()!==false,scope:organizationScope(),supervisorRoster:supervisors,personRenderer:e=>person(e,true),heads:chartEmployees.filter(e=>hierarchy.isHead(e.position)).map(e=>person(e,true)).join(''),castingSpecialists:chartEmployees.filter(e=>hierarchy.isCastingSpecialist(e.position)).map(e=>person(e,true)).join('')}):`<div class="division-sections">${sectionCards.map(item=>item.html).join('')}</div>`;
  const lineView=!historyPage&&(byLine||window.PPMSProductionLines?.isLineView()),tree=!lineView&&!historyPage&&window.PPMSOrganizationEditor?.isTreeView(),organizationChart=lineView?window.PPMSProductionLines.chartMarkup(chartEmployees,descriptors,e=>person(e,true),sectionMarkup):tree?window.PPMSOrganizationEditor.chartMarkup(chartEmployees,e=>person(e,true)):managerTop+chart;
  const newThisMonth=chartEmployees.filter(e=>{const d=new Date(e.startDate),n=new Date();return !Number.isNaN(d.getTime())&&d.getMonth()===n.getMonth()&&d.getFullYear()===n.getFullYear()}).length;
  const positionCount=new Set(chartEmployees.map(e=>String(e.position||'').trim()).filter(Boolean)).size;
  const employment=organizationEmploymentCounts(chartEmployees);
  return head(historyPage?'ประวัติการขาดลามาสายและงานเสีย':window.PPMSOrganizationScope.title('en'),historyPage?`ยอดสะสมจากประวัติที่บันทึกถึงวันที่ ${esc(today)} · ลารวมลากิจและลาป่วย`:(byLine?'จัดพนักงานตามไลน์ · เปิด Skill Matrix เฉพาะพนักงานในไลน์ที่เลือก':'โครงสร้างพนักงานตามตำแหน่งและแผนก'),printBtn()+reportButtons())+
- (!historyPage?`<div class="panel no-print organization-chart-controls">${window.PPMSProductionLines?.controlsMarkup(organizationScope(),{dedicated:byLine})||''}${byLine?'':window.PPMSOrganizationEditor?.controlsMarkup()||''}</div>${window.PPMSPositionSlots?.summaryMarkup()||''}`:'')+`<div class="cards"><div class="card metric">พนักงานทั้งหมด<b>${chartEmployees.length}</b></div><div class="card metric">แผนก<b>${sectionCards.length}</b></div><div class="card metric">ตำแหน่ง<b>${positionCount}</b></div><div class="card metric">พนักงานใหม่เดือนนี้<b>${newThisMonth}</b></div>${!historyPage?`<div class="card metric">พนักงานประจำ<b data-employment-count="permanent">${employment.permanent}</b></div><div class="card metric">พนักงานซัพคอนแทรค<b data-employment-count="subcontractor">${employment.subcontractor}</b></div>${window.PPMSSubcontractSummary?.markup(employment)||''}`:''}</div>`+
+ (!historyPage?`<div class="panel no-print organization-chart-controls">${window.PPMSProductionLines?.controlsMarkup(organizationScope(),{dedicated:byLine})||''}${byLine?'':window.PPMSOrganizationEditor?.controlsMarkup()||''}</div>${plantTwo?'':window.PPMSPositionSlots?.summaryMarkup()||''}`:'')+`<div class="cards"><div class="card metric">พนักงานทั้งหมด<b>${chartEmployees.length}</b></div><div class="card metric">แผนก<b>${sectionCards.length}</b></div><div class="card metric">ตำแหน่ง<b>${positionCount}</b></div><div class="card metric">พนักงานใหม่เดือนนี้<b>${newThisMonth}</b></div>${!historyPage?`<div class="card metric">พนักงานประจำ<b data-employment-count="permanent">${employment.permanent}</b></div><div class="card metric">พนักงานซัพคอนแทรค<b data-employment-count="subcontractor">${employment.subcontractor}</b></div>${window.PPMSSubcontractSummary?.markup(employment)||''}`:''}</div>`+
  `<div class="division-org${historyPage?' employee-history-report':''}" ${!historyPage?`data-organization-mode="${lineView?'lines':tree?'tree':'departments'}"`:''}>${organizationChart}</div>`;
 }
 function ngDashboardPage(){
