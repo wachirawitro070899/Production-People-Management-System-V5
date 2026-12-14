@@ -15,7 +15,10 @@
   return ROOT+'/'+Number(ctx.year)+'/'+sectionKey+'/'+input.q+'/'+safeKey(String(input.item.index??0)+'::'+input.item.title);
  }
  function readLocal(key){try{return JSON.parse(localStorage.getItem(key)||'null');}catch{return null;}}
- function writeLocal(key,value){localStorage.setItem(key,JSON.stringify(value));if(window.ppmsErrorGuard?.pendingStorageKeys?.().includes(key))throw Error('พื้นที่เก็บฉบับร่างเต็ม');}
+ async function writeLocal(key,value){
+  localStorage.setItem(key,JSON.stringify(value));
+  if(await window.ppmsErrorGuard?.flushStorage?.([key])===false)throw Error('ยังเก็บข้อมูลในเครื่องไม่ได้');
+ }
  function sanitizePages(values,base){
   // Extend older NEW courses in memory while retaining every published edit/image.
   // Only these two appended curriculum topics may be inserted; other mismatches fail.
@@ -76,10 +79,10 @@
   }
   const cached=readLocal(cacheKey);if(cached)try{apply(cached);}catch{say('ฉบับในเครื่องไม่สมบูรณ์ กำลังโหลดฉบับล่าสุด');}
   function draft(){return {topic:input.item.title,expectedRevision:currentRevision,pages:copy(deck.pages),updatedAt:new Date().toISOString()};}
-  function keepDraft(){
-   try{writeLocal(draftKey,draft());return true;}catch{say('พื้นที่เก็บฉบับร่างเต็ม กรุณาบันทึกสไลด์ก่อนปิดหน้าต่าง');return false;}
+  async function keepDraft(){
+   try{const next=draft();if(lastDraft&&JSON.stringify(lastDraft.pages)===JSON.stringify(next.pages)&&!pendingDraft())return true;lastDraft=next;await writeLocal(draftKey,lastDraft);return true;}catch{return false;}
   }
-  function changed(){dirty=true;saveId=null;saveUncertain=false;render();clearTimeout(draftTimer);say('มีการแก้ไข · ยังไม่บันทึกส่วนกลาง');draftTimer=setTimeout(()=>{if(keepDraft())say('มีการแก้ไข · เก็บฉบับร่างในเครื่องแล้ว · กดบันทึกสไลด์เพื่อใช้ร่วมกัน');},250);}
+  function changed(){dirty=true;saveId=null;saveUncertain=false;render();clearTimeout(draftTimer);say('มีการแก้ไข · ยังไม่บันทึกส่วนกลาง');draftTimer=setTimeout(async()=>{const ok=await keepDraft();if(!dirty||destroyed||saving)return;if(!ok){say('เก็บฉบับร่างไม่ได้ กรุณาบันทึกส่วนกลางหรือดาวน์โหลดก่อนปิด');return;}say('มีการแก้ไข · เก็บฉบับร่างในเครื่องแล้ว · กดบันทึกสไลด์เพื่อใช้ร่วมกัน');},250);}
   function field(label,name,value,{area=false,max=1200}={}){return '<label>'+esc(label)+(area?'<textarea name="'+name+'" maxlength="'+max+'" rows="3">'+esc(value)+'</textarea>':'<input name="'+name+'" maxlength="'+max+'" value="'+esc(value)+'">')+'</label>';}
   function showPanel(force=false){
    if(!editing||destroyed)return;
@@ -129,7 +132,7 @@
    if(busy||destroyed)return;
    if(dirty&&!confirm('มีฉบับร่างในเครื่อง ต้องการโหลดสไลด์ที่บันทึกส่วนกลางแทนหรือไม่?'))return;
    busy=true;setBusy();say('กำลังโหลดสไลด์ล่าสุด');
-   try{const {record}=await request(path);if(destroyed)return;apply(record);dirty=false;saveUncertain=false;try{if(record)writeLocal(cacheKey,record);else localStorage.removeItem(cacheKey);}catch{}say(record?'สไลด์ฉบับที่บันทึกแล้ว · '+new Date(record.updatedAt).toLocaleString('th-TH'): 'สไลด์ต้นฉบับ · ยังไม่มีการแก้ไข');controls.querySelector('[data-tl-reload]').hidden=true;if(editing)showPanel(true);}
+   try{const {record}=await request(path);if(destroyed)return;apply(record);dirty=false;saveUncertain=false;try{if(record)await writeLocal(cacheKey,record);else localStorage.removeItem(cacheKey);}catch{}say(record?'สไลด์ฉบับที่บันทึกแล้ว · '+new Date(record.updatedAt).toLocaleString('th-TH'): 'สไลด์ต้นฉบับ · ยังไม่มีการแก้ไข');controls.querySelector('[data-tl-reload]').hidden=true;if(editing)showPanel(true);}
    catch(error){say(error.message+' · แสดง'+(cached?'ฉบับในเครื่อง':'สไลด์ต้นฉบับ'));controls.querySelector('[data-tl-reload]').hidden=false;}
    finally{busy=false;setBusy();}
   }
@@ -154,17 +157,19 @@
      await request(path,{method:'PUT',headers:{'Content-Type':'application/json','If-Match':latest.etag},body:JSON.stringify(record)},20000);
     }
     currentRevision=record.revision;deck.pages=pages;dirty=false;saveUncertain=false;window.dispatchEvent(new CustomEvent('ppms-training-lesson-saved',{detail:{path,record}}));let warning='';
-    try{writeLocal(cacheKey,record);localStorage.removeItem(draftKey);}catch{warning=' · พื้นที่ในเครื่องเต็ม แต่บันทึกส่วนกลางสำเร็จ';}
+    try{localStorage.removeItem(draftKey);await writeLocal(cacheKey,record);}catch{warning=' · พื้นที่ในเครื่องเต็ม แต่บันทึกส่วนกลางสำเร็จ';}
     render();showPanel(true);say('บันทึกสไลด์แล้ว · เปิดใช้จากเครื่องอื่นและดาวน์โหลด PDF ได้'+warning);controls.querySelector('[data-tl-reload]').hidden=true;
-   }catch(error){controls.querySelector('[data-tl-reload]').hidden=false;say('ยังไม่บันทึกส่วนกลาง: '+error.message+(keepDraft()?' · เก็บฉบับร่างในเครื่องแล้ว':''));}
+   }catch(error){controls.querySelector('[data-tl-reload]').hidden=false;say('ยังไม่บันทึกส่วนกลาง: '+error.message+(await keepDraft()?' · เก็บฉบับร่างในเครื่องแล้ว':''));}
    finally{busy=false;saving=false;setBusy();}
   }
   controls.querySelector('[data-tl-edit]')?.addEventListener('click',()=>toggle(!editing));
   controls.querySelector('[data-tl-save]')?.addEventListener('click',()=>void save());
   controls.querySelector('[data-tl-reload]').onclick=()=>void load();
-  const unload=()=>{if(dirty)keepDraft();};window.addEventListener('beforeunload',unload);
+  const pendingDraft=()=>window.ppmsErrorGuard?.pendingStorageKeys?.().includes(draftKey)||localStorage.getItem(draftKey)!==JSON.stringify(lastDraft);
+  let lastDraft=null;
+  const unload=event=>{if(dirty){void keepDraft();if(pendingDraft()){event.preventDefault();event.returnValue='';}}};window.addEventListener('beforeunload',unload);
   void load();
-  return {onRender:()=>showPanel(),beforeClose(){if(saving||imageBusy){say('กรุณารอให้บันทึกหรือเตรียมภาพเสร็จก่อนปิด');return false;}clearTimeout(draftTimer);if(dirty&&!keepDraft())return confirm('ยังเก็บฉบับร่างไม่ได้ ต้องการปิดโดยไม่บันทึกการแก้ไขหรือไม่?');return true;},destroy(){destroyed=true;clearTimeout(draftTimer);window.removeEventListener('beforeunload',unload);controls.remove();panel.remove();}};
+  return {onRender:()=>showPanel(),beforeClose(){if(saving||imageBusy){say('กรุณารอให้บันทึกหรือเตรียมภาพเสร็จก่อนปิด');return false;}clearTimeout(draftTimer);if(dirty){void keepDraft();if(pendingDraft())return confirm('ยังเก็บฉบับร่างไม่ได้ ต้องการปิดโดยไม่บันทึกการแก้ไขหรือไม่?');}return true;},destroy(){destroyed=true;clearTimeout(draftTimer);window.removeEventListener('beforeunload',unload);controls.remove();panel.remove();}};
  }
  window.PPMSTrainingLessonEditor={mount,canEdit,identity,sanitizePages,safeImage};
 })();
