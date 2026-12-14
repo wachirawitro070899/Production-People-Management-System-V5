@@ -96,7 +96,14 @@
   const rows=noticeRows(ctx,runtime),known=seen(ctx,runtime),unread=rows.filter(r=>!known.has(r.resultId));
   const signature=hash(JSON.stringify([rows,Array.from(known),notices.get(ctx.key)?.error||'']));if(slot.dataset.signature===signature)return;slot.dataset.signature=signature;
   const error=notices.get(ctx.key)?.error;
-  slot.innerHTML='<div style="padding:12px;margin:10px 0;border:1px solid #b9d8cd;border-radius:9px;background:#effbf5;color:#14543c"><b>'+(unread.length?'แจ้งเตือน: มีพนักงานสอบเสร็จแล้ว '+unread.length+' รายการใหม่':'แจ้งเตือนผลสอบประจำไตรมาส')+'</b>'+(rows.length?'<ul>'+rows.slice(0,5).map(r=>'<li>'+esc(r.employeeId)+' · '+esc(r.employeeName||'')+' · '+esc(r.quarter)+' · สอบเสร็จแล้ว · '+esc(r.score)+'% · '+esc(r.forcedExit?'ส่งอัตโนมัติ':r.approvalStatus==='pending'?'รออนุมัติ':Number(r.score)>=80?'ผ่าน':'ไม่ผ่าน')+'</li>').join('')+'</ul>':'<p>ยังไม่มีการแจ้งเตือนผลสอบใหม่</p>')+(unread.length?'<button type="button" data-training-exams-seen>รับทราบผลสอบ</button>':'')+(error?'<p>'+esc(error)+'</p>':'')+'</div>';
+  slot.innerHTML='<div style="padding:12px;margin:10px 0;border:1px solid #b9d8cd;border-radius:9px;background:#effbf5;color:#14543c"><b>'+(unread.length?'แจ้งเตือน: มีพนักงานสอบเสร็จแล้ว '+unread.length+' รายการใหม่':'แจ้งเตือนผลสอบประจำไตรมาส')+'</b>'+(rows.length?'<ul>'+rows.slice(0,30).map(r=>'<li>'+esc(r.employeeId)+' · '+esc(r.employeeName||'')+' · '+esc(r.quarter)+' · สอบเสร็จแล้ว · '+esc(r.score)+'% · '+esc(r.forcedExit?'ส่งอัตโนมัติ':r.approvalStatus==='pending'?'รออนุมัติ':Number(r.score)>=80?'ผ่าน':'ไม่ผ่าน')+(runtime?.isAdmin&&!r.forcedExit&&Number.isInteger(r.trainingTopicIndex)?' <button type="button" data-link-result="'+esc(r.quarter)+'-'+Number(r.trainingTopicIndex)+'">บันทึกอบรม / แนบรูป</button>':'')+'</li>').join('')+'</ul>':'<p>ยังไม่มีการแจ้งเตือนผลสอบใหม่</p>')+(unread.length?'<button type="button" data-training-exams-seen>รับทราบผลสอบ</button>':'')+(error?'<p>'+esc(error)+'</p>':'')+'</div>';
+  for(const b of slot.querySelectorAll('[data-link-result]'))b.onclick=()=>{
+   const [q,n]=b.dataset.linkResult.split('-');
+   const row=rows.find(r=>r.quarter===q&&String(r.trainingTopicIndex)===n);
+   const plan=host.__trainingPlan?.[q];
+   if(!plan||trainingItems(plan.training)[Number(n)]?.title!==row?.topic)return alert('หัวข้อในแผนเปลี่ยนแล้ว กรุณาตรวจสอบผลสอบ');
+   service.openTrainingTopic(ctx,q,plan,Number(n),true);
+  };
   const button=slot.querySelector('[data-training-exams-seen]');if(button)button.onclick=()=>{try{localStorage.setItem(seenKey(ctx,runtime),JSON.stringify([...new Set([...known,...rows.map(r=>r.resultId)])].slice(-2000)));paintNotices(ctx);}catch{button.textContent='ยังบันทึกการรับทราบไม่ได้';}};
  }
  async function refreshNotices(ctx){
