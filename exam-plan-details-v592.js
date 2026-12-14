@@ -280,7 +280,7 @@
     const state=recordSummaries.get(ctx.key),record=topicSummary(ctx,q,item);
     if(!record&&!state?.loaded)return {key:state?.error?'unavailable':'checking',label:state?.error?'ยังตรวจสอบสถานะไม่ได้':'กำลังตรวจสอบสถานะ',className:'checking',detail:state?.error||'กำลังตรวจข้อมูลการอบรมล่าสุด'};
     if(!trainingDone(record))return {key:'waiting-training',label:'รออบรม',className:'pending',detail:'ยังไม่มีหลักฐานยืนยันการอบรมที่บันทึกสำเร็จ'};
-    const {people,results,available}=examProgress(ctx,q),ids=new Set((record.attendeeIds||[]).map(String)),attendees=people.filter(person=>ids.has(String(person.id))),examined=attendees.filter(person=>results.has(String(person.id))).length;
+    const {people,results,available}=examProgress(ctx,q,undefined,item),ids=new Set((record.attendeeIds||[]).map(String)),attendees=people.filter(person=>ids.has(String(person.id))),examined=attendees.filter(person=>results.has(String(person.id))).length;
     const complete=available&&attendees.length>0&&examined===attendees.length;
     return {key:complete?'completed':'waiting-exam',label:complete?'อบรมและสอบครบแล้ว':'อบรมเรียบร้อยแล้ว • พร้อมสอบ',className:complete?'done':'waiting-exam',detail:'อบรมเรียบร้อยแล้ว • หลักฐาน '+(Number(record.evidenceCount)||0)+' ไฟล์ • '+(attendees.length?'สอบแล้ว '+examined+' / '+attendees.length+' คน':'กรุณาเชื่อมรหัสผู้เข้าอบรมเพื่อตรวจผลสอบ')};
   }
@@ -298,11 +298,12 @@
       records: [...(source ? window.PPMSQuarterlyTraining?.notifications(ctx, source) || [] : []), ...(source?.examResults || [])]
     };
   }
-  function examProgress(ctx, q, snapshot = examProgressSnapshot(ctx)) {
+  function examProgress(ctx, q, snapshot = examProgressSnapshot(ctx),item=null) {
     const { source, people, ids, deleted, records } = snapshot;
     const results = new Map();
     for (const r of records) {
-      if (r.recordKey && deleted.has(r.recordKey)) continue;
+      if(item&&!topicMatch(r,ctx,q,item))continue;
+      if (deleted.has(r.recordKey||r.examRecordKey)) continue;
       if (r.machineType && r.machineType !== ctx.machineType) continue;
       if (r.deleted || r.forcedExit === true || !ids.has(String(r.employeeId)) || (r.examType || 'quarterly') !== 'quarterly' || r.quarter !== q || (ctx.machineType && (r.machineType||r.trainingPlan?.machineType)!==ctx.machineType)) continue;
       const date = String(r.date || r.createdAt || ''), year = /^\d{4}-\d{2}-\d{2}$/.test(date) ? Number(date.slice(0,4)) : Number.isFinite(new Date(date).getTime()) ? Number(new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Bangkok',year:'numeric'}).format(new Date(date))) : null;
@@ -410,6 +411,8 @@
       const kept=retained(),working=items.some(item=>item.state==='queued'||item.state==='reading');
       host.innerHTML='<div class="training-evidence-selection-head"><b>หลักฐานเดิม '+kept.length+' ไฟล์ + เลือกใหม่ '+items.length+' ไฟล์ · รวม '+(kept.length+items.length)+' / 20</b>'+((items.length||selectionError)?'<button type="button" class="secondary" data-evidence-clear>ล้างไฟล์ที่เลือกใหม่</button>':'')+'</div><p class="training-evidence-selection-note">กด Choose Files อีกครั้งเพื่อเพิ่มภาพบรรยากาศอบรม ใบเทรนนิ่ง หรือใบลงชื่อ · รูปที่เลือกไว้ยังอยู่ในรายการ</p>'+(selectionError?'<p class="training-evidence-selection-error" role="alert">'+esc(selectionError)+'</p>':'')+'<div class="training-evidence-selected">'+items.map(item=>'<article data-evidence-item="'+item.id+'">'+(item.data?.type.startsWith('image/')?'<img src="'+item.data.dataUrl+'" alt="'+esc(item.file.name)+'">':'<div class="training-evidence-file-icon">'+(item.data?.type==='application/pdf'?'PDF':item.state==='error'?'แนบไม่สำเร็จ':'กำลังเตรียมไฟล์')+'</div>')+'<b>'+esc(item.file.name)+'</b><small>'+esc(evidenceSize(item.file.size))+' · '+(item.state==='ready'?'พร้อมบันทึก':item.state==='error'?'แนบไม่สำเร็จ':'กำลังเตรียม')+'</small>'+(item.error?'<p role="alert">'+esc(item.error)+'</p>':'')+'<label>ประเภทหลักฐาน<select data-evidence-kind="'+item.id+'">'+Object.entries(EVIDENCE_KINDS).map(([value,label])=>'<option value="'+value+'" '+(item.kind===value?'selected':'')+'>'+label+'</option>').join('')+'</select></label><button type="button" class="secondary" data-evidence-remove="'+item.id+'">นำออก</button></article>').join('')+'</div>';
       input.disabled=locked;submit.disabled=locked||working;
+      form.dataset.photoReady=String(!locked&&!working&&photoAttached([...kept,...items.map(i=>i.data).filter(Boolean)]));
+      form.updateTopicGate?.();
       for(const checkbox of form.querySelectorAll('[name=removeEvidence]'))checkbox.disabled=locked;
       host.querySelectorAll('button,select').forEach(node=>node.disabled=locked);
       host.querySelectorAll('[data-evidence-remove]').forEach(button=>button.onclick=()=>{if(locked)return;const i=items.findIndex(item=>item.id===Number(button.dataset.evidenceRemove));if(i>=0)items.splice(i,1);selectionError='';render();});
@@ -622,6 +625,17 @@
     const printButton = overlay.querySelector('[data-print-training]');
     const formButton = overlay.querySelector('[data-training-form]');
     if (!isAdmin()) formButton.hidden = true;
+    let examPeople=[],checking=false;
+    const checkRoster=async()=>{
+      if(!isAdmin()||checking||!overlay.isConnected)return;
+      checking=true;
+      try{
+        examPeople=await topicCandidates(ctx,q,item);
+        formButton.textContent=examPeople.length?'บันทึกอบรม / แนบรูป · สอบแล้ว '+examPeople.length+' คน':'รอพนักงานส่งข้อสอบหัวข้อนี้';
+      }catch{examPeople=[];formButton.textContent='ยังตรวจสอบผลสอบไม่ได้ • กำลังลองใหม่'}
+      finally{checking=false;formButton.disabled=!recordLoaded||!examPeople.length}
+    };
+    const poll=setInterval(()=>{if(!overlay.isConnected)clearInterval(poll);else if(!document.hidden)void checkRoster()},12000);
     const loadRecord = () => {
       if (loadingRecord) return loadingRecord;
       formButton.disabled = true;
@@ -644,16 +658,17 @@
           const retry=document.createElement('button');retry.type='button';retry.className='secondary';retry.textContent='ลองโหลดหลักฐานอีกครั้ง';retry.onclick=()=>void loadRecord();recordPanel.append(' ',retry);
         }
         return false;
-      }).finally(()=>{loadingRecord=null;if(document.body.contains(overlay))formButton.disabled=false;});
+      }).finally(()=>{loadingRecord=null;if(document.body.contains(overlay))formButton.disabled=!examPeople.length||!recordLoaded;});
       return loadingRecord;
     };
     formButton.onclick = async () => {
       if (!isAdmin() || (!recordLoaded && !await loadRecord()) || !document.body.contains(overlay)) return;
+      if(!examPeople.length)return;
       openTrainingRecordEditor(ctx, q, quarter, index, item, record, value => {
         record = value;overlay.remove();openTrainingTopic(ctx, q, quarter, index);
-      });
+      },{examPeople});
     };
-    loadRecord().then(ok=>{if(ok && editImmediately && isAdmin()) formButton.click();});
+    Promise.all([loadRecord(),checkRoster()]).then(([ok])=>{if(ok && editImmediately && isAdmin()) formButton.click();});
     overlay.querySelector('[data-print-signature]').onclick=event=>window.PPMSTrainingSignatureForm?.open({ctx,q,quarter,item,record:record||{}},event.currentTarget);
     printButton.onclick = () => { if (record) openTrainingPrintForm(ctx, q, quarter, item, record); };
   }
@@ -665,7 +680,7 @@
       : '<a class="training-evidence-file" href="' + file.dataUrl + '" download="' + esc(file.name) + '"><b>PDF</b><span>' + esc(file.name) + (EVIDENCE_KINDS[file.category]?' · '+esc(EVIDENCE_KINDS[file.category]):'') + '</span></a>').join('') + '</div>';
   }
   function participantProgress(ctx,q,record) {
-    const ids=new Set((record.attendeeIds || []).map(String)), {people,results}=examProgress(ctx,q), selected=people.filter(e=>ids.has(String(e.id)));
+    const ids=new Set((record.attendeeIds || []).map(String)), {people,results}=examProgress(ctx,q,undefined,{index:record.topicIndex,title:record.topic}), selected=people.filter(e=>ids.has(String(e.id)));
     if (!selected.length) return '<p class="modal-note">ยังไม่ได้เชื่อมรายชื่อกับรหัสพนักงาน เลือกผู้เข้าอบรมเพื่อดูสถานะรายคน</p>';
     return '<h4>สถานะผู้เข้าอบรม · สอบประจำไตรมาส '+q+'</h4><div class="table-wrap"><table><thead><tr><th>รหัส / ชื่อ</th><th>อบรม</th><th>การสอบ</th><th>ผลสอบ</th></tr></thead><tbody>'+selected.map(e=>{
       const result=results.get(String(e.id)), decision=result&&window.PPMSIndividualReports?.decision(result);
@@ -673,10 +688,98 @@
       return '<tr><td>'+esc(e.id)+' · '+esc(e.thaiName || e.name)+'</td><td>'+(trainingDone(summaryOf(record))?'อบรมเรียบร้อยแล้ว':'รออบรม')+'</td><td>'+(result?'สอบเสร็จแล้ว':trainingDone(summaryOf(record))?'พร้อมสอบ':'รออบรม')+'</td><td>'+esc(outcome)+'</td></tr>';
     }).join('')+'</tbody></table></div>';
   }
-  function attendeePicker(ctx,current,groupEmployees) {
-    const ids=new Set((current.attendeeIds || []).map(String));
+
+  function topicMatch(r,ctx,q,item){
+    if(!r||r.deleted||r.forcedExit||r.trainingTopicIndex==null||Number(r.trainingTopicIndex)!==Number(item.index))return false;
+    const plan=r.trainingPlan||{},topic=plan.topics?.find(t=>Number(t.index)===Number(item.index));
+    return r.examType==='quarterly'&&r.quarter===q&&r.section===ctx.section&&
+      (r.machineType||plan.machineType||'')===(ctx.machineType||'')&&
+      Number(plan.year||r.year)===Number(ctx.year)&&r.organizationDivision===ctx.scope.division&&r.organizationPlant===ctx.scope.plant&&
+      (topic?.title||r.topic)===item.title&&r.createdAt&&Number.isFinite(Number(r.score));
+  }
+  async function topicCandidates(ctx,q,item){
+    const path='ppms/trainingExamNotifications/'+ctx.year+'/'+ctx.sectionKey+'/'+q;
+    const notices=await readTrainingValue(path);
+    const source=window.PPMS_RUNTIME.monthReportContext(),people=roster(ctx,source);
+    const deleted=new Set(source.deletedExamKeys||[]),matches=new Map();
+    for(const r of [...Object.values(notices||{}),...(source.examResults||[])]){
+      if(!topicMatch(r,ctx,q,item)||r.total&&Number(r.answeredCount)!==Number(r.total)||deleted.has(r.recordKey||r.examRecordKey))continue;
+      const id=String(r.employeeId),old=matches.get(id);
+      const key=r.submissionKey||String(r.examRecordKey||'').replace(/[.#$\[\]\/]/g,'_');
+      if(!key||/[.#$\[\]\/]/.test(key))continue;
+      if(!old||r.createdAt<old.createdAt)matches.set(id,{...r,submissionKey:key});
+    }
+    return people.filter(e=>matches.has(String(e.id))).map(e=>({...e,topicExam:matches.get(String(e.id))}));
+  }
+  function photoAttached(files){
+    return files.some(f=>/^image\/(jpeg|png|webp)$/.test(f?.type)&&String(f.dataUrl||'').startsWith('data:'+f.type+';base64,')&&Number(f.size)>0);
+  }
+  async function verifyTopic(ctx,q,item,record,quarter){
+    if(!record.trainingCompleted||!photoAttached(record.evidence))throw Error('ยืนยันการอบรมและแนบภาพถ่ายอย่างน้อย 1 ภาพ');
+    const ids=record.attendeeIds;
+    if(!ids.length||new Set(ids).size!==ids.length||record.additionalAttendees.length)throw Error('เลือกเฉพาะพนักงานที่ส่งข้อสอบแล้ว');
+    const people=await topicCandidates(ctx,q,item),byId=new Map(people.map(e=>[String(e.id),e.topicExam]));
+    const skill=window.PPMSSkillTraining?.resolve(ctx.section,item,quarter,ctx.machineType);
+    if(!skill)throw Error('กรุณาเชื่อมหัวข้อนี้กับ Skill Matrix ในแผนอบรมก่อนยืนยัน');
+    const results=[];
+    for(let i=0;i<ids.length;i+=6)results.push(...await Promise.all(ids.slice(i,i+6).map(async id=>{
+      const match=byId.get(id);
+      if(!match)throw Error('ไม่พบผลสอบหัวข้อนี้ของ '+id);
+      const r=await readTrainingValue('ppms/examResultsByKey/'+encodeURIComponent(match.submissionKey));
+      if(!topicMatch(r,ctx,q,item)||!r.trainingPlan?.topics||String(r.employeeId)!==id||r.createdAt!==match.createdAt||!r.canonicalReceivedAt||!Number(r.total)||Number(r.answeredCount)!==Number(r.total))throw Error('ยังยืนยันผลสอบของ '+id+' ไม่ได้');
+      const topic=r.trainingPlan.topics.find(t=>Number(t.index)===Number(item.index));
+      if(topic.skillKey&&topic.skillKey!==skill)throw Error('Skill ในข้อสอบของ '+id+' ไม่ตรงกับแผนปัจจุบัน');
+      return {employeeId:id,submissionKey:match.submissionKey,score:Number(r.score),createdAt:r.createdAt,skill,needsCredit:r.requiresTrainingEvidence===true&&!r.skillAppliedAt&&Number(r.score)>=80};
+    })));
+    return results;
+  }
+  function applyTopicCredit(e,test,ctx,q,item,stamp){
+    if(!test.needsCredit)return 'skip';
+    const receipt=safeKey(JSON.stringify([ctx.year,q,item.index,test.createdAt,ctx.section,ctx.machineType||'']));
+    if(e.trainingCredits?.[receipt])return 'credited';
+    const type=ctx.machineType||'',skill=test.skill;
+    const encode=k=>k.startsWith('__ppmskey__')||/[.#$\[\]\/]/.test(k)?'__ppmskey__'+encodeURIComponent(k).replace(/\./g,'%2E'):k;
+    const k=encode(skill),typeKey=encode(type);
+    const levels={...(type?e.machineSkillLevels?.[typeKey]:e.skillLevels)};
+    const before=Number(levels[k]||(type?1:e.currentSkillLevel)||1);
+    if(!Number.isInteger(before)||before<1||before>4)throw Error('ระดับทักษะไม่ถูกต้อง '+test.employeeId);
+    if(before>=3)return before===3?'approval':'max';
+    levels[k]=before+1;
+    if(type)e.machineSkillLevels={...e.machineSkillLevels,[typeKey]:levels};
+    else{
+      for(const key of window.PPMSSkillTraining.skills(ctx.section,''))if(levels[encode(key)]==null)levels[encode(key)]=Number(e.currentSkillLevel)||1;
+      e.skillLevels=levels;e.currentSkillLevel=Math.max(...Object.values(levels).map(Number).filter(Number.isFinite));
+    }
+    e.skillRevisionAt=stamp;e.skillUpdatedAt=stamp.slice(0,10);
+    e.trainingCredits={...e.trainingCredits,[receipt]:{at:stamp,skill,level:before+1}};
+    e.skillHistory=[{date:e.skillUpdatedAt,quarter:q,updateType:'QR Training',evaluator:'Training confirmation',note:item.title+' · '+skill+' '+before+' → '+(before+1)+' · '+test.score+'%',machineType:type,submissionKey:test.submissionKey},...(Array.isArray(e.skillHistory)?e.skillHistory:[])];
+    return 'updated';
+  }
+  async function creditTopic(ctx,q,item,tests){
+    const passed=tests.filter(t=>t.needsCredit);
+    if(!passed.length)return 'บันทึกอบรมแล้ว • ไม่มีผลผ่านใหม่ที่ต้องอัปสกิล';
+    if(!isAdmin())throw Error('ต้องใช้สิทธิ์ผู้ดูแล');
+    const ref=ensureFirebase().ref('ppms/employees'),stamp=new Date().toISOString();
+    await ref.once('value');
+    let counts;
+    const result=await ref.transaction(raw=>{
+      if(!raw)return;
+      const people=new Map(Object.entries(raw.employees||raw).filter(([,e])=>e&&e.section).map(([id,e])=>[String(e.id||id),e]));
+      counts={updated:0,credited:0,approval:0,max:0};
+      for(const t of passed){
+        const e=people.get(t.employeeId),scope=e&&window.PPMSOrganizationScope.employeeScope(e);
+        if(!e||e.employmentStatus==='resigned'||e.section!==ctx.section||scope.division!==ctx.scope.division||scope.plant!==ctx.scope.plant||(ctx.machineType&&!e.skillMachineTypes?.includes(ctx.machineType)))return;
+        counts[applyTopicCredit(e,t,ctx,q,item,stamp)]++;
+      }
+      return raw;
+    },undefined,false);
+    if(!result.committed)throw Error('รายชื่อหรือสังกัดเปลี่ยน กรุณาตรวจสอบรายชื่อ');
+    return 'บันทึกอบรมแล้ว • อัปสกิล '+counts.updated+' คน • เคยอัปแล้ว '+counts.credited+' คน • รอผู้จัดการพิจารณา Level 4 '+counts.approval+' คน • ระดับสูงสุด '+counts.max+' คน';
+  }
+  function attendeePicker(ctx,current,groupEmployees,examPeople) {
+    const ids=new Set(examPeople?examPeople.map(e=>String(e.id)):(current.attendeeIds || []).map(String));
     // Legacy names are retained in the text field until an administrator links employee IDs.
-    return '<fieldset class="full training-attendee-picker"><legend>เลือกผู้เข้าอบรม (เชื่อมสถานะสอบรายคน)</legend><input type="search" data-training-person-search placeholder="ค้นหา รหัส ชื่อ หรือวันเริ่มงาน"><div class="actions"><button type="button" class="secondary" data-training-select-all>เลือกทุกคนที่แสดง</button><button type="button" class="secondary" data-training-clear>ล้างที่เลือก</button><span data-training-selected-count role="status"></span></div>'+(groupEmployees?'<p class="modal-note">เลือกพนักงานใหม่อายุงานไม่เกิน 1 เดือนใน Section นี้ กรอกข้อมูลและแนบหลักฐานครั้งเดียว ระบบจะบันทึกแยกเป็นรายคน · ผู้ที่มีบันทึกแล้วให้แก้ไขจากหน้ารายคน</p>':'')+'<div class="training-attendee-list">'+(groupEmployees||roster(ctx)).map(e=>'<label data-person-search="'+esc([e.id,e.name,e.thaiName,...(groupEmployees?[e.startDate]:[])].join(' ').toLowerCase())+'"><input type="checkbox" name="attendeeIds" value="'+esc(e.id)+'" '+(ids.has(String(e.id))?'checked':'')+' '+(groupEmployees&&!e.startDate?'disabled':'')+'> '+esc(e.id)+' · '+esc(e.thaiName || e.name)+(groupEmployees?' · '+esc(e.startDate||'กรุณาระบุวันเริ่มงานก่อน'):'')+'</label>').join('')+'</div></fieldset>';
+    return '<fieldset class="full training-attendee-picker"><legend>เลือกผู้เข้าอบรม (เชื่อมสถานะสอบรายคน)</legend><input type="search" data-training-person-search placeholder="ค้นหา รหัส ชื่อ หรือวันเริ่มงาน"><div class="actions"><button type="button" class="secondary" data-training-select-all>เลือกทุกคนที่แสดง</button><button type="button" class="secondary" data-training-clear>ล้างที่เลือก</button><span data-training-selected-count role="status"></span></div>'+(groupEmployees?'<p class="modal-note">เลือกพนักงานใหม่อายุงานไม่เกิน 1 เดือนใน Section นี้ กรอกข้อมูลและแนบหลักฐานครั้งเดียว ระบบจะบันทึกแยกเป็นรายคน · ผู้ที่มีบันทึกแล้วให้แก้ไขจากหน้ารายคน</p>':'')+'<div class="training-attendee-list">'+(examPeople||groupEmployees||roster(ctx)).map(e=>'<label data-person-search="'+esc([e.id,e.name,e.thaiName,...(groupEmployees?[e.startDate]:[])].join(' ').toLowerCase())+'"><input type="checkbox" name="attendeeIds" value="'+esc(e.id)+'" '+(ids.has(String(e.id))?'checked':'')+' '+(groupEmployees&&!e.startDate?'disabled':'')+'> '+esc(e.id)+' · '+esc(e.thaiName || e.name)+(examPeople?' · '+esc(e.topicExam.score)+'% · '+(Number(e.topicExam.score)>=80?'ผ่าน':'ไม่ผ่าน'):'')+(groupEmployees?' · '+esc(e.startDate||'กรุณาระบุวันเริ่มงานก่อน'):'')+'</label>').join('')+'</div></fieldset>';
   }
   function openTrainingRecordEditor(ctx, q, quarter, index, item, existing, onSaved, options={}) {
     options={...options,employee:options.employee?{...options.employee}:null,groupEmployees:options.groupEmployees?.map(person=>({...person}))};
@@ -691,7 +794,7 @@
       '<label>สถานที่อบรม<input name="trainingPlace" value="' + esc(current.trainingPlace || '') + '" placeholder="Training place" required></label>' +
       '<label>ผู้ฝึกอบรม<input name="trainer" value="' + esc(current.trainer || '') + '" placeholder="Trainer" required></label>' +
       '<label class="full">หน่วยงานที่อบรม<input name="trainingUnit" value="' + esc(current.trainingUnit || ctx.section) + '" required></label>' +
-      (options.employee?'<fieldset class="full training-new-employee"><legend>พนักงานที่เข้าอบรม</legend><p>'+esc(options.employee.id)+' · '+esc(options.employee.thaiName||options.employee.name)+'<br>'+esc(ctx.section)+' • เริ่มงาน '+esc(options.employee.startDate||'—')+'</p><input type="hidden" name="attendeeIds" value="'+esc(options.employee.id)+'"></fieldset>':attendeePicker(ctx,current,options.groupEmployees)) +
+      (options.employee?'<fieldset class="full training-new-employee"><legend>พนักงานที่เข้าอบรม</legend><p>'+esc(options.employee.id)+' · '+esc(options.employee.thaiName||options.employee.name)+'<br>'+esc(ctx.section)+' • เริ่มงาน '+esc(options.employee.startDate||'—')+'</p><input type="hidden" name="attendeeIds" value="'+esc(options.employee.id)+'"></fieldset>':attendeePicker(ctx,current,options.groupEmployees,options.examPeople)) +
       '<label class="full">รายชื่อเพิ่มเติม / รายชื่อเดิมที่ยังไม่เชื่อมรหัส (1 คนต่อ 1 บรรทัด)<textarea name="attendees" rows="3" placeholder="ผู้เข้าอบรมเพิ่มเติม (ถ้ามี)">' + esc((current.additionalAttendees || (current.attendeeIds?.length ? [] : current.attendees) || []).join('\n')) + '</textarea><small>รายชื่อที่พิมพ์เพิ่มเติมจะไม่เชื่อมผลสอบอัตโนมัติ</small></label>' +
       '<label class="full">Training implementation effect / ผลการอบรม<textarea name="effect" rows="4" placeholder="สรุปผล ความเข้าใจ ผล OJT หรือสิ่งที่ต้องติดตาม" required>' + esc(current.effect || '') + '</textarea></label>' +
       '<fieldset class="full"><legend>Planned training?</legend><label><input type="radio" name="planned" value="yes" ' + (current.planned !== 'no' ? 'checked' : '') + '> Yes</label><label><input type="radio" name="planned" value="no" ' + (current.planned === 'no' ? 'checked' : '') + '> No, but recorded</label></fieldset>' +
@@ -705,7 +808,24 @@
     picker.querySelector('[data-training-person-search]').oninput=event=>{picker.querySelectorAll('[data-person-search]').forEach(row=>row.hidden=!row.dataset.personSearch.includes(event.target.value.toLowerCase()));};
     picker.querySelector('[data-training-select-all]').onclick=()=>{picker.querySelectorAll('[data-person-search]:not([hidden]) input:not(:disabled)').forEach(box=>box.checked=true);count();};
     picker.querySelector('[data-training-clear]').onclick=()=>{picker.querySelectorAll('[name="attendeeIds"]').forEach(box=>box.checked=false);count();};}
-    if(options.employee||options.groupEmployees){overlay.querySelector('[name=attendees]').closest('label').hidden=true;}
+    if(q!=='NEW'){
+      const confirmation=overlay.querySelector('[name=trainingCompleted]');
+      confirmation.required=true;
+      confirmation.parentNode.lastChild.textContent=' ยืนยันการอบรมและรายชื่อผู้ส่งข้อสอบ';
+      confirmation.closest('label').querySelector('small').textContent='แนบภาพถ่ายอย่างน้อย 1 ภาพ • ได้ 80% ขึ้นไปจึงพิจารณาอัปสกิล';
+      overlay.querySelector('[data-training-save-status]').parentElement.querySelector('p.modal-note')?.remove();
+      const save=overlay.querySelector('[type=submit]');
+      const note=overlay.querySelector('[data-training-save-status]');
+      const form=overlay.querySelector('form');
+      const update=()=>{if(savingRecord)return;const n=overlay.querySelectorAll('[name=attendeeIds]:checked').length;
+        if(!n||!confirmation.checked||!options.examPeople?.length){save.disabled=true;note.textContent='เลือกรายชื่อที่สอบแล้วและยืนยันการอบรมก่อนบันทึก'}
+        else if(form.dataset.photoReady!=='true'){save.disabled=true;note.textContent='ต้องมีภาพถ่ายยืนยันอย่างน้อย 1 ภาพ'}
+        else{save.disabled=false;note.textContent='พร้อมบันทึก '+n+' คน'}};
+      form.updateTopicGate=update;overlay.addEventListener('change',update);
+      for(const b of overlay.querySelectorAll('[data-training-select-all],[data-training-clear]'))b.addEventListener('click',update);
+      update();
+    }
+    if(q!=='NEW'||options.employee||options.groupEmployees){overlay.querySelector('[name=attendees]').closest('label').hidden=true;}
     overlay.querySelectorAll('[data-close]').forEach(button => button.onclick = () => {if(!savingRecord)overlay.remove();});
     overlay.onclick = event => { if (event.target === overlay&&!savingRecord) overlay.remove(); };
     overlay.querySelector('form').onsubmit = async event => {
@@ -732,7 +852,7 @@
         if(q==='NEW'&&newPeople.some(person=>!newEmployeeEligible(eligible.get(String(person.id)))))throw Error('อบรมพนักงานใหม่ได้เฉพาะผู้มีอายุงานไม่เกิน 1 เดือนนับจากวันเริ่มงาน');
         if(newPeople.some(person=>String(fd.get('trainingDate'))<person.startDate))throw Error('วันที่อบรมต้องไม่ก่อนวันเริ่มงานของผู้เข้าอบรม');
         if ((fd.has('trainingCompleted') || kept.length+added.length) && !attendeeIds.length && !lines(fd.get('attendees')).length) throw Error('กรุณาเลือกหรือระบุผู้เข้าอบรมอย่างน้อย 1 คน');
-        const additionalAttendees=options.employee||options.groupEmployees?[]:lines(fd.get('attendees'));
+        const additionalAttendees=q!=='NEW'||options.employee||options.groupEmployees?[]:lines(fd.get('attendees'));
         const record = {
           section:ctx.section, year:ctx.year, quarter:q, topicIndex:index, topic:item.title, detail:item.detail,
           trainingDate:String(fd.get('trainingDate') || ''), trainingTime:String(fd.get('trainingTime') || ''),
@@ -746,7 +866,18 @@
         if(groupPeople){
           if(q!=='NEW'||index!=='bundle')throw Error('ฟอร์มกลุ่มนี้ใช้สำหรับหลักสูตรพนักงานใหม่');
           const saved=await saveNewEmployeeGroup(ctx,record,groupPeople,groupId);record.groupRecords=saved;
-        }else await saveTrainingRecord(ctx, q, index, record);
+        }else if(q==='NEW')await saveTrainingRecord(ctx,q,index,record);
+        else{
+          const tests=await verifyTopic(ctx,q,item,record,quarter);
+          record.topicExams=tests;
+          if((existing?.topicExams||[]).some(t=>!attendeeIds.includes(String(t.employeeId))))throw Error('กรุณาคงรายชื่อที่บันทึกผลและสกิลไว้แล้ว');
+          const prior=await readTrainingValue(RECORD_ROOT+'/'+ctx.year+'/'+ctx.sectionKey+'/'+q+'/'+index+'/updatedAt');
+          if((prior||'')!==(existing?.updatedAt||''))throw Error('บันทึกเปลี่ยนแล้ว กรุณาเปิดใหม่เพื่อไม่ให้ข้อมูลเดิมหาย');
+          await saveTrainingRecord(ctx,q,index,record);
+          existing=record;
+          try{const message=await creditTopic(ctx,q,item,tests);alert(message)}
+          catch(error){savingRecord=false;selectedEvidence.lock(false);submit.disabled=false;submit.textContent='ลองอัปสกิลอีกครั้ง';overlay.querySelector('[data-training-save-status]').textContent='บันทึกอบรมแล้ว แต่อัปสกิลไม่สำเร็จ • '+error.message;return}
+        }
         overlay.remove();
         if (onSaved) onSaved(record);
         if (fd.get('printAfterSave')) {if(window.PPMSTrainingSignatureForm)window.PPMSTrainingSignatureForm.open({ctx,q,quarter,item,record});else openTrainingPrintForm(ctx,q,quarter,item,record);}
@@ -875,7 +1006,7 @@
       title.textContent = 'Training & Examination Plan';
     }
   }
-  window.PPMSTrainingPlanService={defaults,readPlan,trainingContext,trainingItems,readTrainingValue,esc,safeKey,readEvidenceFile,validateEvidence,evidenceLimits:EVIDENCE_LIMITS,sectionFocus,roster,newEmployeeEligible,newEmployeeRoster,isAdmin,summaryOf,trainingDone,readTrainingRecord,openTrainingRecordEditor,topicState,evidenceHtml};
+  window.PPMSTrainingPlanService={topicCandidates,openTrainingTopic,defaults,readPlan,trainingContext,trainingItems,readTrainingValue,esc,safeKey,readEvidenceFile,validateEvidence,evidenceLimits:EVIDENCE_LIMITS,sectionFocus,roster,newEmployeeEligible,newEmployeeRoster,isAdmin,summaryOf,trainingDone,readTrainingRecord,openTrainingRecordEditor,topicState,evidenceHtml};
   window.addEventListener('ppms-quarterly-exams-changed',()=>{
     const host=document.getElementById('examPlanDetailsV592'),ctx=host?.__trainingContext,plan=host?.__trainingPlan;
     if(!ctx||!plan)return;
