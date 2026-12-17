@@ -4542,10 +4542,70 @@ Layout โรงงาน|Factory Layout
   }
   return out.join('\n');
  }
+ const screenPhrases={
+ "V731 Attendance Recovery:": [
+  "การกู้คืนระบบเช็คชื่อ รุ่น 731",
+  "Attendance recovery (v731)"
+ ],
+ "ระบบตรวจ Firebase → การผูกเครื่อง → GPS → บันทึกเวลา โดยจำกัดเวลารอ GPS และคืนปุ่มให้อัตโนมัติเมื่อเกิดปัญหา": [
+  "ระบบตรวจการเชื่อมต่อฐานข้อมูล การผูกอุปกรณ์ และตำแหน่งก่อนบันทึกเวลา หากรอตำแหน่งนานเกินกำหนด ระบบจะเปิดให้กดปุ่มอีกครั้งโดยอัตโนมัติ",
+  "The system checks the database connection, registered device and location before recording attendance. If location detection times out, the button becomes available again."
+ ],
+ "☀️ กะเช้า / Day Shift": [
+  "☀️ กะเช้า",
+  "☀️ Day Shift"
+ ],
+ "🌙 กะดึก / Night Shift": [
+  "🌙 กะดึก",
+  "🌙 Night Shift"
+ ],
+ "Employee Attendance": [
+  "การเช็คชื่อพนักงาน",
+  "Employee attendance"
+ ],
+ "Employee Examination": [
+  "การสอบพนักงาน",
+  "Employee examinations"
+ ],
+ "พนักงานกรอกรหัส แล้วระบบเลือก Section, Skill Level, Quarter และชุดข้อสอบให้อัตโนมัติ": [
+  "กรอกรหัสพนักงาน แล้วระบบจะเลือกแผนก ระดับทักษะ ไตรมาส และชุดข้อสอบให้อัตโนมัติ",
+  "Enter your employee ID. The system selects your section, skill level, quarter and exam set automatically."
+ ],
+ "Plan Examination รายไตรมาส": [
+  "แผนสอบรายไตรมาส",
+  "Quarterly examination plan"
+ ],
+ "เข้าสอบตามรอบ Q": [
+  "เข้าสอบรายไตรมาส",
+  "Take quarterly exam"
+ ],
+ "อัพสกิลปกติ": [
+  "สอบเพื่อยกระดับทักษะ",
+  "Skill upgrade exam"
+ ],
+ "ข้อสอบ 40 ข้อจากคลัง Upskill ตาม Section และชุด A/B/C · ระดับสูงสุด Level 4": [
+  "ข้อสอบยกระดับทักษะ 40 ข้อตามแผนก มี 3 ชุด · ระดับสูงสุด 4",
+  "40 skill upgrade questions for your section from set A, B or C · Maximum level 4"
+ ],
+ "ข้อสอบสำหรับประเมินความพร้อมในการบรรจุเป็นพนักงานประจำ จำนวน 40 ข้อ ตาม Section และชุด A/B/C • สอบได้ 1 ครั้ง/เดือน": [
+  "ข้อสอบประเมินความพร้อมเป็นพนักงานประจำ 40 ข้อตามแผนก มี 3 ชุด • สอบได้เดือนละ 1 ครั้ง",
+  "40 questions for your section from set A, B or C to assess readiness for permanent employment • One attempt per month"
+ ],
+ "ข้อสอบ 40 ข้อ ตาม Section และชุด A/B/C · ระดับสูงสุด Level 4": [
+  "ข้อสอบ 40 ข้อตามแผนก มี 3 ชุด · ระดับสูงสุด 4",
+  "40 questions for your section from set A, B or C · Maximum level 4"
+ ],
+ "เปิดแจ้งเตือน Audit": [
+  "เปิดแจ้งเตือนการตรวจประเมิน",
+  "Enable audit notifications"
+ ]
+};
  function translate(source,target=language){
   if(typeof source!=='string'||!source.trim())return source;
   if(target==='th')source=source.replace(/\bNo\.(?=\d)/gi,'เครื่อง ').replace(/\bQ([1-4])\b/g,'ไตรมาส $1');
   if(target==='en')source=source.replace(/ไตรมาส\s*([1-4])/g,'Q$1');
+  const direct=screenPhrases[source.trim()];
+  if(Array.isArray(direct))return source.replace(source.trim(),()=>direct[target==='th'?0:1]);
   source=bilingual(source,target);
   if(target==='th')source=source.replace(/\bX-Ray\b/gi,'เอกซเรย์');
   const value=source.trim(),leading=source.match(/^\s*/)[0],trailing=source.match(/\s*$/)[0];
@@ -4573,7 +4633,7 @@ Layout โรงงาน|Factory Layout
    if(match.length===1&&(/[ก-๙]/.test(whole[offset-1]||'')||/[ก-๙]/.test(whole[offset+match.length]||'')))return match;
    const before=whole[offset-1]||'',after=whole[offset+match.length]||'';
    return (/[A-Za-zก-๙]/.test(before)?' ':'')+dictionary[match]+(/[A-Za-zก-๙]/.test(after)?' ':'');
-  }).replace(/([A-Za-z])(?=[ก-๙])/g,'$1 ').replace(/([ก-๙])(?=[A-Za-z])/g,'$1 ');
+  }).replace(/(\d+) Day\b/g,(_,n)=>n+' day'+(n==='1'?'':'s')).replace(/([A-Za-z])(?=[ก-๙])/g,'$1 ').replace(/([ก-๙])(?=[A-Za-z])/g,'$1 ');
  }
  const ignored=el=>!el||el.closest('script,style,textarea,code,[contenteditable="true"],[data-organization-chart-title],[data-no-translation],.ppms-language-control');
  let employeeNames=[],employeeNameDisplays=new Map(),employeeNamePattern=null,rosterSource='';
