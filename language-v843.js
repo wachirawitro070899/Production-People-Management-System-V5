@@ -4601,6 +4601,12 @@ Layout โรงงาน|Factory Layout
  ]
 };
  function translate(source,target=language){
+  const result=translateBase(source,target);
+  if(typeof result!=='string')return result;
+  return result.replace(/(?<![A-Za-z0-9_])(?:Q|Quarter\s+|ไตรมาส(?:ที่)?\s*)([1-4])(?![A-Za-z0-9_])/gi,
+    (_,n)=>(target==='en'?'Quarter ':'ไตรมาสที่ ')+n);
+ }
+ function translateBase(source,target=language){
   if(typeof source!=='string'||!source.trim())return source;
   if(target==='th')source=source.replace(/\bNo\.(?=\d)/gi,'เครื่อง ').replace(/\bQ([1-4])\b/g,'ไตรมาส $1');
   if(target==='en')source=source.replace(/ไตรมาส\s*([1-4])/g,'Q$1');
