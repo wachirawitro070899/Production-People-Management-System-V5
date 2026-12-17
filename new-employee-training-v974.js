@@ -88,7 +88,7 @@
   const room=Math.max(1,22-base.length);
   for(let i=0;i<Math.min(room,extra.length);i++){
     const group=extra.filter((_,j)=>j%room===i);
-    base.push({index:base.length,title:group.map(r=>r.label).join(' / '),detail:group.map(r=>window.PPMSSkillTraining.detail(r.label)).join(' ')});
+    base.push({index:base.length,topicKey:'matrix:'+group.map(r=>r.id).join('|'),title:group.map(r=>r.label).join(' / '),detail:group.map(r=>window.PPMSSkillTraining.detail(r.label)).join(' ')});
   }
   return base;
  }
