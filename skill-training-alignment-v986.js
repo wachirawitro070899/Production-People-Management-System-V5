@@ -49,13 +49,16 @@
  });
  function skills(section,machineType=''){
   const catalog=window.PPMSSkillCatalog;
+  if(!machineType){const rows=catalog?.sectionTopics?.(section);if(rows?.length)return rows.map(r=>r.id)}
   const lookup=machineType?catalog?.forMachineType:catalog?.forSection;
   const topics=typeof lookup==='function'?lookup.call(catalog,machineType||section):null;
   return Array.isArray(topics)?[...topics]:[];
  }
+ function label(section,key,type=''){return type?key:window.PPMSSkillCatalog?.sectionLabel?.(section,key)||key}
  function resolve(section,item,plan,machineType=''){
   const type=machineType||plan?.machineType||'',list=skills(section,type);
-  const linked=plan?.skillLinks?.[normalize(item.title)];if(list.includes(linked))return linked;
+  const linked=plan?.skillLinks?.[normalize(item.title)];if(linked!=null)return list.includes(linked)?linked:'';
+  const byName=list.find(k=>normalize(label(section,k,type))===normalize(item.title));if(byName)return byName;
   const title=normalize(item.title),exact=list.find(k=>normalize(k)===title||normalize(definitions[k]?.[0])===title);if(exact)return exact;
   const preferred=[[/first.piece|ชิ้นแรก/,'First Piece Inspection'],[/parameter|พารามิเตอร์/,'Parameter Check'],[/die|แม่พิมพ์|ตั้งเครื่อง/,'Die Setup'],[/wi|sop/,'Machine Operation'],[/q.point|quality|ng.control|sample/,'Quality Check']].find(([pattern,key])=>pattern.test(item.title.toLowerCase())&&list.includes(key));
   if(preferred)return preferred[1];
@@ -127,16 +130,17 @@
    }
   };
   const custom=machineType?machineSets[machineType]:sectionSets[section];
-  if(machineType&&list.length){
+  if((machineType||window.PPMSSkillCatalog?.sectionTopics?.(section)?.length)&&list.length){
    return Object.fromEntries(Object.entries(plan).map(([q,value])=>{
     // Keep each catalog topic attached to its own assessment column.
     const offset=(Number(q.slice(1))-1)*Math.ceil(list.length/4);
-    const count=Math.min(list.length,6);
+    const count=Math.min(list.length,Math.max(6,Math.ceil(list.length/4)));
     const topics=Array.from({length:count},(_,index)=>list[(offset+index)%list.length]);
-    const entries=topics.map(skill=>[skill,detail(skill)]);
-    const exercises=custom?.[q]||[];
+    const titles=topics.map(k=>label(section,k,machineType));
+    const entries=titles.map(title=>[title,detail(title)]);
+    const exercises=machineType?custom?.[q]||[]:[];
     const training=entries.map(([skill,description],index)=>skill+' — '+themes[q]+': '+description+(exercises[index]?' · กิจกรรมทบทวน: '+exercises[index]:'')).join('\n');
-    return [q,{...value,machineType,training,exam:topics.join('\n'),skillLinks:Object.fromEntries(topics.map(skill=>[normalize(skill),skill]))}];
+    return [q,{...value,machineType,training,exam:titles.join('\n'),skillLinks:Object.fromEntries(topics.map((skill,i)=>[normalize(titles[i]),skill]))}];
    }));
   }
   if(custom&&list.length){
@@ -166,6 +170,6 @@
   const list=skills(section,machineType),out=Object.create(null);questions.forEach((q,i)=>{const key=list.includes(q.skillKey)?q.skillKey:resolve(section,{title:q.skill},null,machineType);if(!key)return;const row=out[key]||={correct:0,total:0};row.total++;if(Number(answers['q'+(i+1)])===Number(q.correct))row.correct++});
   for(const row of Object.values(out))row.score=Math.round(row.correct/row.total*100);return out;
  }
- function badge(section,item,plan){const key=resolve(section,item,plan,plan?.machineType||'');return '<small class="training-skill-link">'+(key?'Skill Matrix: '+window.PPMSTrainingPlanService.esc(key):'หัวข้อเสริม — ยังไม่เชื่อม Skill Matrix')+'</small>'}
- window.PPMSSkillTraining={skills,resolve,detail,defaults,assessed,badge,normalize};
+ function badge(section,item,plan){const key=resolve(section,item,plan,plan?.machineType||'');return '<small class="training-skill-link">'+(key?'Skill Matrix: '+window.PPMSTrainingPlanService.esc(label(section,key,plan?.machineType)):'หัวข้อเสริม — ยังไม่เชื่อม Skill Matrix')+'</small>'}
+ window.PPMSSkillTraining={skills,label,resolve,detail,defaults,assessed,badge,normalize};
 })();
