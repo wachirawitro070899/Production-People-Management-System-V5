@@ -7,7 +7,7 @@
  const hash=value=>{let h=2166136261;for(const c of String(value)){h^=c.charCodeAt(0);h=Math.imul(h,16777619)}return(h>>>0).toString(16);};
  const normalize=v=>String(v||'').normalize('NFKC').toLowerCase().replace(/[^a-z0-9ก-๙]+/g,' ').trim();
  const quarterOf=input=>/^Q[1-4]$/.test(input.quarter)?input.quarter:(input.trainingQuarter||'Q'+Math.ceil(Number(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Bangkok',month:'numeric'}).format(new Date()))/3));
- const key=input=>{const ctx=trainingContext(input);return ctx.key+'__'+quarterOf(input)+(input.trainingTopicIndex==null?'':'__topic_'+Number(input.trainingTopicIndex));};
+ const key=input=>{const ctx=trainingContext(input);return ctx.key+'__'+hash(JSON.stringify(ctx.machineType?window.PPMSSkillCatalog?.machineTopicRows?.(ctx.machineType):window.PPMSSkillCatalog?.sectionTopics?.(ctx.section))||"")+'__'+quarterOf(input)+(input.trainingTopicIndex==null?'':'__topic_'+Number(input.trainingTopicIndex));};
  const revision=plan=>hash(JSON.stringify([plan.training||'',plan.exam||'',plan.method||'',plan.criteria||'']));
  const tags=[
   ['safety',/safety|ppe|ความปลอดภัย|ฉุกเฉิน|emergency|loto/i],['5s',/5s|5ส|สะสาง|สะดวก|สะอาด/i],
