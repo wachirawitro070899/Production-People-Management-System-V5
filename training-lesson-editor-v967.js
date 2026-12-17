@@ -20,6 +20,21 @@
   if(await window.ppmsErrorGuard?.flushStorage?.([key])===false)throw Error('ยังเก็บข้อมูลในเครื่องไม่ได้');
  }
  function sanitizePages(values,base){
+  const matrixPage=p=>String(p?.topicKey||'').startsWith('matrix:');
+  if(Array.isArray(values)&&(base.some(matrixPage)||values.some(matrixPage))){
+   const original=values.filter(p=>!matrixPage(p)),template=base.filter(p=>!matrixPage(p));
+   const clean=sanitizePages(original,template);
+   let i=0;
+   return base.map(page=>{
+    if(!matrixPage(page))return clean[i++];
+    const saved=values.find(p=>p.topicKey===page.topicKey&&p.title===page.title);
+    if(!saved)return copy(page);
+    const value=copy(saved);delete value.topicKey;
+    const plain=copy(page);delete plain.topicKey;
+    return {...sanitizePages([value],[plain])[0],topicKey:page.topicKey};
+   });
+  }
+
   // Extend older NEW courses in memory while retaining every published edit/image.
   // Only these two appended curriculum topics may be inserted; other mismatches fail.
   const additions=new Set(['process-defects','process-abnormalities']);
