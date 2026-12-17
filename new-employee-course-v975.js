@@ -3,7 +3,7 @@
  const courses=new Map(),jobs=new Map(),errors=new Map();
  const service=()=>window.PPMSTrainingPlanService,esc=value=>service().esc(value),copy=value=>JSON.parse(JSON.stringify(value));
  const hash=value=>{let h=2166136261;for(const c of String(value)){h^=c.charCodeAt(0);h=Math.imul(h,16777619)}return(h>>>0).toString(16)};
- const key=input=>service().trainingContext(input).key;
+ const key=input=>{const c=service().trainingContext(input);return c.key+'__'+hash(JSON.stringify(c.machineType?window.PPMSSkillCatalog?.machineTopicRows?.(c.machineType):window.PPMSSkillCatalog?.sectionTopics?.(c.section)))};
  const title=ctx=>'อบรมพื้นฐานพนักงานใหม่ — '+ctx.section+(ctx.machineType?' · '+window.PPMSSkillCatalog.machineTypeLabel(ctx.section,ctx.machineType):'');
  function buildBase(input){
   const ctx=service().trainingContext(input),topics=window.PPMSNewEmployeeTraining.requiredTopics(ctx.section,ctx.machineType);
