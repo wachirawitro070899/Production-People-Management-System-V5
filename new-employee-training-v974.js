@@ -83,7 +83,14 @@
    return typeSkills.slice(0,21).map((title,index)=>({index,title,detail:window.PPMSSkillTraining.detail(title)}));
   }
   const api=service(),source=api.defaults(section,true).Q1.training+'\n'+api.sectionFocus(window.PPMSOrganizationScope?.sectionKey(section)||section),seen=new Set();
-  return [...api.trainingItems(source),...observationTopics(section)].filter(item=>{const key=item.title.trim().toLowerCase();if(seen.has(key))return false;seen.add(key);return true}).map((item,index)=>({...item,index}));
+  const base=[...api.trainingItems(source),...observationTopics(section)].filter(item=>{const key=item.title.trim().toLowerCase();if(seen.has(key))return false;seen.add(key);return true}).map((item,index)=>({...item,index}));
+  const extra=(window.PPMSSkillCatalog?.sectionTopics?.(section)||[]).filter(r=>!seen.has(r.label.trim().toLowerCase()));
+  const room=Math.max(1,22-base.length);
+  for(let i=0;i<Math.min(room,extra.length);i++){
+    const group=extra.filter((_,j)=>j%room===i);
+    base.push({index:base.length,title:group.map(r=>r.label).join(' / '),detail:group.map(r=>window.PPMSSkillTraining.detail(r.label)).join(' ')});
+  }
+  return base;
  }
  function personalContext(ctx,employee){
   const year=/^\d{4}-\d{2}-\d{2}$/.test(employee.startDate||'')?Number(employee.startDate.slice(0,4)):ctx.year;
@@ -126,7 +133,7 @@
   const overlay=document.createElement('div');overlay.className='exam-detail-overlay exam-topic-overlay';
   overlay.innerHTML='<section class="exam-training-topic-viewer" role="dialog" aria-modal="true"><div class="exam-viewer-head"><div><span class="exam-viewer-quarter">'+t('พนักงานใหม่','New employee')+'</span><h2>'+esc(item.title)+'</h2><p>'+esc(employee.id)+' · '+esc(employee.thaiName||employee.name)+' · '+esc(ctx.section)+'</p></div><button type="button" data-new-close>'+t('ปิด','Close')+'</button></div><p>'+esc(item.detail)+'</p>'+(record?'<div class="training-record-panel"><h3>'+t('ผลการอบรม','Training record')+'</h3><p>'+esc(record.trainingDate)+' · '+esc(record.trainingTime)+' · '+esc(record.trainingPlace)+'<br>'+t('ผู้สอน: ','Trainer: ')+esc(record.trainer)+'</p><p>'+esc(record.effect)+'</p>'+(record.groupAttendees?.length?'<h4>'+t('ผู้เข้าอบรมในกลุ่มเดียวกัน','Group attendees')+'</h4><ul>'+record.groupAttendees.map(name=>'<li>'+esc(name)+'</li>').join('')+'</ul>':'')+service().evidenceHtml(record.evidence||[])+'</div>':'<p class="modal-note">'+t('รออบรม · ยังไม่มีผลการอบรมที่บันทึกไว้','Waiting for training · No saved training record')+'</p>')+'<div class="actions"><button type="button" data-new-slides>'+t('สไลด์อบรมพนักงานใหม่','New employee training slides')+'</button><button type="button" data-new-signature>'+t('พิมพ์ใบลงชื่ออบรม','Print training attendance sheet')+'</button></div></section>';
   overlay.querySelector('[data-new-close]').onclick=()=>overlay.remove();overlay.onclick=event=>{if(event.target===overlay)overlay.remove()};
-  const input={ctx,q:'NEW',quarter:quarterOf(requiredTopics(ctx.section)),item,record:record||{}};
+  const input={ctx,q:'NEW',quarter:quarterOf(requiredTopics(ctx.section,ctx.machineType)),item,record:record||{}};
   overlay.querySelector('[data-new-slides]').onclick=async event=>{try{await window.PPMSNewEmployeeCourse.open(ctx,employee,event.currentTarget)}catch(error){alert(error.message)}};
   overlay.querySelector('[data-new-signature]').onclick=event=>window.PPMSTrainingSignatureForm?.open(input,event.currentTarget);
   document.body.append(overlay);
@@ -167,7 +174,7 @@
   if(!api||!ctx||!window.PPMS_RUNTIME?.monthReportContext?.().allowed){document.getElementById('newEmployeeTrainingV974')?.remove();return}
   let host=document.getElementById('newEmployeeTrainingV974');if(host?.__ctx?.key!==ctx.key){host?.remove();host=document.createElement('section');host.id='newEmployeeTrainingV974';host.className='new-employee-training-v974';host.__ctx=ctx;quarterHost.before(host)}
   const people=api.newEmployeeRoster(ctx).sort((a,b)=>String(b.startDate||'').localeCompare(String(a.startDate||''))||String(a.id).localeCompare(String(b.id))),selected=get(selectionKey(ctx)),employee=people.find(person=>String(person.id)===selected),course=window.PPMSNewEmployeeCourse?.current(ctx),topics=course?course.topics:requiredTopics(ctx.section,ctx.machineType),personal=employee&&personalContext(ctx,employee),state=personal&&states.get(personal.key),result=employee&&resultFor(ctx,employee),opened=get(openKey(ctx))==='1';
-  const signature=JSON.stringify([ctx.key,opened,selected,people.map(person=>[person.id,person.name,person.thaiName,person.startDate]),state?.revision,state?.loaded,state?.error,course?.revision,window.PPMSNewEmployeeCourse?.error(ctx),result?[result.id||result.recordKey||'',result.date||result.createdAt]:null,language(),api.isAdmin()]);if(host.dataset.viewSignature===signature)return;host.dataset.viewSignature=signature;
+  const signature=JSON.stringify([ctx.key,topics.map(t=>t.title),opened,selected,people.map(person=>[person.id,person.name,person.thaiName,person.startDate]),state?.revision,state?.loaded,state?.error,course?.revision,window.PPMSNewEmployeeCourse?.error(ctx),result?[result.id||result.recordKey||'',result.date||result.createdAt]:null,language(),api.isAdmin()]);if(host.dataset.viewSignature===signature)return;host.dataset.viewSignature=signature;
   const bundle=state?.rows?.bundle,whole=api.trainingDone(bundle)&&(!course||bundle.courseRevision===course.revision)&&topics.every(item=>(bundle.courseTopics||[]).includes(item.title));
   const trained=whole?topics.length:topics.filter(item=>state?.rows?.[item.index]?.topic===item.title&&api.trainingDone(state.rows[item.index])).length;
   const overall=!state?.loaded?(state?.error?t('ยังตรวจสอบสถานะไม่ได้','Status unavailable'):t('กำลังตรวจสอบสถานะ','Checking status')):trained!==topics.length?t('รออบรม','Waiting for training'):result?t('อบรมและสอบครบแล้ว','Training and exam completed'):t('รอสอบ','Waiting for exam');
